@@ -16,6 +16,7 @@ import fetch
 import history as H
 import marketdata_client as MD
 import market as MK
+import quality as Q
 import snapshot
 import synth
 from cboe_client import CboeClient
@@ -25,6 +26,8 @@ from fakes import (FakeTransport, marketdata_chain, marketdata_client, marketdat
 
 DAY = synth.AS_OF                                                  # Thursday 2026-11-05
 EVENING = datetime(2026, 11, 6, 17, 0, tzinfo=CH.NY)             # Friday's session is closed but not released yet
+NEWER_SESSION = ("a newer session (2026-11-06) has closed; MarketData.app releases its chain at 2026-11-09 09:30 New York: "
+                 "every number here is from 2026-11-05")
 UNSET = fetch.MassiveState(None)
 
 
@@ -317,7 +320,7 @@ def test_a_ticker_analysis_equals_the_one_on_cboes_feed(synth_data, synth_run, t
     assert without(m["flow"], "last_trade_time") == without(want["flow"], "last_trade_time")
     assert without(m["volatility"], "iv30_cboe") == without(want["volatility"], "iv30_cboe")
     warnings = [w for w in want["data_quality"]["warnings"] if not w.startswith("CBOE iv30")]
-    assert m["meta"]["errors"] == [] and m["data_quality"]["warnings"] == warnings
+    assert m["meta"]["errors"] == [] and m["data_quality"]["warnings"] == warnings + [NEWER_SESSION]
     snap = m["snapshot"]
     assert snap["iv30_cboe"] is None and snap["chain"] == want["snapshot"]["chain"]
     assert snap["change_pct"] == pytest.approx(snap["spot"] / snap["prev_close"] - 1, abs=1e-5)     # from FMP's bars
@@ -346,7 +349,25 @@ def test_the_market_view_equals_the_one_on_cboes_feed(synth_data, synth_run, tmp
     assert m["vix"]["change_pct"] == pytest.approx(synth.VIX_SPOT / before - 1, abs=1e-5)
     assert m["data_quality"]["delay_note"] == C.DELAY_NOTES["marketdata"]
     assert m["data_quality"]["stale"] == {"is_stale": False, "business_days_behind": 0}
+    assert m["data_quality"]["newer_session"] == {"session": "2026-11-06", "released_at": "2026-11-09T09:30:00-05:00"}
+    assert [w for w in m["data_quality"]["warnings"] if "newer session" in w] == [NEWER_SESSION]      # once, not per member
     assert m["history"]["saved_this_run"] == ["SPX", "SPY", "QQQ", "IWM", "VIX"] and chart_data["meta"]["feed"] == "marketdata"
+
+
+@pytest.mark.parametrize("as_of, now, source, missing", [
+    (DAY, NOW, "marketdata", None),                                               # Friday 09:00: nothing newer has closed
+    (DAY, ny(2026, 11, 6, 16, 14), "marketdata", None),
+    (DAY, ny(2026, 11, 6, 16, 15), "marketdata", "2026-11-06"),
+    (DAY, ny(2026, 11, 9, 9, 29), "marketdata", "2026-11-06"),                   # over the weekend, until the release
+    (DAY, ny(2026, 11, 9, 9, 30), "marketdata", None),
+    (date(2026, 11, 6), ny(2026, 11, 8, 12, 0), "marketdata", None),
+    (DAY, EVENING, "cboe", None),
+])
+def test_a_finished_session_that_is_not_released_yet(as_of, now, source, missing):
+    dq = {}
+    Q.newer_session(dq, as_of, source, now)
+    got = dq["newer_session"]
+    assert (got and str(got["session"])) == missing and len(dq.get("warnings", [])) == bool(missing)
 
 
 def test_cboe_runs_say_so(synth_run):

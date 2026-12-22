@@ -49,6 +49,7 @@ MARKETDATA_MAX_STEPS = 5          # sessions tried for one chain, from the lates
 CBOE_CHAIN_URL = "https://cdn.cboe.com/api/global/delayed_quotes/options/{symbol}.json"
 CBOE_INDEX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/{index}_History.csv"
 CBOE_BASE = "https://cdn.cboe.com/api/global"
+CBOE_HOSTS = ("cdn.cboe.com", "cdn-api.cboe.com")   # the second one is where CBOE redirects every request
 CBOE_TTL_OPEN = 300               # cache lifetime of a chain whose session is still open (or overnight quotes)
 CBOE_TIMEOUT = 60                 # per request
 CBOE_MIN_INTERVAL = 1.0           # at least this long between two requests of one process
@@ -80,6 +81,9 @@ RATES_LAG_DAYS = 2                # the curve that discounts a day is the latest
                                   # or before, counting days when both the NYSE and the Federal Reserve Board are
                                   # open (always published by then; fetch.rates_cutoff)
 RATES_MAX_AGE_DAYS = 7            # a Treasury curve dated more than this many calendar days before as_of is not used
+DOUBLE_CHECK_WINDOW_MIN = 15      # double_check.py: Massive's trades in the last minutes of the session ...
+DOUBLE_CHECK_TOL = 0.02           # ... agree with Barchart's bid and ask, give or take this many dollars ...
+DOUBLE_CHECK_REL_TOL = 0.03       # ... or this share of the mid, whichever is more
 TREASURY_TENORS = (               # Massive /fed/v1/treasury-yields field -> maturity in years (yields in percent)
     ("yield_1_month", 1 / 12), ("yield_3_month", 0.25), ("yield_1_year", 1.0), ("yield_2_year", 2.0),
     ("yield_5_year", 5.0), ("yield_10_year", 10.0), ("yield_30_year", 30.0),
@@ -280,7 +284,7 @@ ENUMS = {
               "ratios_from", "ex_event_unavailable", "index_fallback", "oi_base_gap", "short_interest_lag",
               "short_volume_mm", "news_third_party", "rates_fixed", "dividends_massive"),
     "warn_": ("overnight_quotes", "stale_quotes", "iv_price_check", "gamma_check", "iv30_check",
-              "intraday_quotes", "no_live_quotes", "calendar_mismatch"),
+              "intraday_quotes", "no_live_quotes", "calendar_mismatch", "newer_session"),
     "reason_": ("ivr_building",),
     "err_": ("vix_futures", "djx"),
 }
@@ -319,6 +323,8 @@ WARNINGS = {
     "iv30_check": "CBOE iv30 {} differs from the 30-day constant-maturity IV {} by more than 1 vol point",
     "intraday_quotes": "intraday data: the session has not closed; values will change",
     "no_live_quotes": "no live two-sided quotes in the chain",
+    "newer_session": ("a newer session ({}) has closed; MarketData.app releases its chain at {} New York: every number here "
+                      "is from {}"),
     "calendar_mismatch": ("the trading calendar in scripts/config.py differs from the exchange calendar on {} date(s) "
                           "({}): update MARKET_HOLIDAYS and EARLY_CLOSES"),
 }

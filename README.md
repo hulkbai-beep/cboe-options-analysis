@@ -27,6 +27,8 @@ What it covers:
   discounting European index options (SPX, NDX, RUT, XSP) instead of a fixed 4%; a check of the built-in
   holiday calendar against the exchange's
 - A self-contained interactive `chart.html` for every run, and a local web UI
+- The newest session's prices of one expiry, hours before the option chain is released: Barchart's closing quotes
+  checked against Massive's trades
 
 All calculations are done by the scripts; Claude explains the results. Probabilities are risk-neutral,
 implied by option prices. The skill says nothing about whether to trade.
@@ -38,7 +40,8 @@ Data sources:
 | MarketData.app (free plan) | `MARKETDATA_TOKEN` | option chains with the closing quotes of the last finished session |
 | CBOE | none | volatility index histories; option chains (about 15 minutes delayed) when no MarketData.app token is set, but CBOE has blocked those since December 2026 |
 | FMP (optional) | `FMP_API_KEY` | company profile, earnings dates, dividends, daily closes |
-| Massive (optional, formerly Polygon.io) | `MASSIVE_API_KEY` | short interest, short sale volume and free float; headlines with sentiment labels; Treasury yields; the exchange holiday calendar; dividends when FMP gives no answer |
+| Massive (optional, formerly Polygon.io) | `MASSIVE_API_KEY` | short interest, short sale volume and free float; headlines with sentiment labels; Treasury yields; the exchange holiday calendar; dividends when FMP gives no answer; the trades behind the newest session's check |
+| Barchart (optional) | none | the newest session's closing quotes of one expiry, read by Claude in a browser |
 
 Without the optional keys everything from the option chains still works; the blocks that need them say why
 they are unavailable.
@@ -67,6 +70,8 @@ cboe-options-analysis/
 ├── scripts/
 │   ├── analyze.py            # Main script: one ticker or --market -> metrics.json + chart.html
 │   ├── snapshot.py           # End-of-day snapshots into the history store (for a scheduled task)
+│   ├── double_check.py       # The newest session, one expiry: Barchart's quotes checked against Massive's trades
+│   ├── package_skill.py      # Builds the ZIP for claude.ai, the phone app and Claude Duet
 │   ├── marketdata_client.py  # MarketData.app client (option chains): sessions, cache, credits; check / clear-cache
 │   ├── cboe_client.py        # CBOE client (index histories; chains without a token): cache, retries; check / clear-cache
 │   ├── fmp_client.py         # FMP client (optional): cache, rate limit, proxy rules; check / get / clear-cache
@@ -80,6 +85,7 @@ cboe-options-analysis/
 │   ├── history.py            # The history store: chains, summaries, IV Rank, open-interest changes
 │   ├── chart.py              # Chart data and the self-contained chart.html
 │   ├── tls.py                # HTTPS certificate checks: the OS certificate store, certifi, SSL_CERT_FILE
+│   ├── egress.py             # Recognizes a sandbox or proxy that does not allow a data source's host
 │   ├── quality.py, core.py, fetch.py, config.py, winenv.py
 ├── ui/
 │   ├── server.py             # Local web server (127.0.0.1:8987)
@@ -109,7 +115,8 @@ python -m pip install -r requirements.txt
 The option chains come from [MarketData.app](https://www.marketdata.app). Its free plan ("Free Forever": no
 card, 100 credits a day) is enough; a new account starts with a 30-day trial that has more credits and then
 becomes a free one by itself. Create a token in its dashboard and save it in the environment variable
-`MARKETDATA_TOKEN`; never write it into a file in this folder and never paste it into a chat.
+`MARKETDATA_TOKEN`; never write it into a file in this folder and never paste it into a chat (step 10 puts it into
+the package for claude.ai for you).
 
 Windows (PowerShell or CMD):
 
@@ -127,7 +134,8 @@ python scripts/marketdata_client.py check
 
 **Which prices you see.** The free plan gives finished sessions only. A session's chain, with its closing
 quotes, is released at 09:30 New York on the next trading day: a run on Tuesday after 09:30 shows Monday's
-close, also in the evening. Every output names the session (`as_of`).
+close, also in the evening. Every output names the session (`as_of`), and a warning says when a newer one has
+closed. For that one, see "The newest session" in section 2.
 
 **Credits.** A chain costs 1 credit per 1,000 contracts, rounded up. For the session of 2026-12-18 that was:
 
@@ -315,19 +323,57 @@ Claude reads the copy in `~/.claude/skills/cboe-options-analysis/`. Copy this fo
 after every update. Windows:
 
 ```powershell
-robocopy C:\Users\<you>\Documents\claude\cboe-options-analysis C:\Users\<you>\.claude\skills\cboe-options-analysis /E /XD .git oa-output __pycache__
+robocopy C:\Users\<you>\Documents\claude\cboe-options-analysis C:\Users\<you>\.claude\skills\cboe-options-analysis /E /XD .git oa-output dist __pycache__
 ```
 
 macOS / Linux:
 
 ```bash
 mkdir -p ~/.claude/skills
-rsync -a --exclude .git --exclude oa-output --exclude __pycache__ ~/Documents/claude/cboe-options-analysis/ ~/.claude/skills/cboe-options-analysis/
+rsync -a --exclude .git --exclude oa-output --exclude dist --exclude __pycache__ ~/Documents/claude/cboe-options-analysis/ ~/.claude/skills/cboe-options-analysis/
 ```
 
 To update: run `git pull` in this folder, copy it to the skills folder again with the same `robocopy` or
 `rsync` command, then restart Claude and any running `ui/server.py`. The keys, the caches and the history
 store live outside the folder and are kept.
+
+### 10. claude.ai, the phone app and Claude Duet
+
+A skill uploaded to claude.ai belongs to your account: chats on claude.ai and in the phone app use it, and so does
+Claude Duet. It gets no environment variables there, so the package carries your token and keys.
+
+1. **Build the package** on the computer where the token and the keys are set (steps 2, 4 and 6):
+
+   ```bash
+   python scripts/package_skill.py --with-keys
+   ```
+
+   It writes `dist/cboe-options-analysis-with-keys.zip` and prints the names of the keys inside, never their values.
+   Without `--with-keys` the ZIP holds no keys (for someone else, who needs their own).
+2. **Upload it** in a computer's browser: claude.ai > Customize > Skills > "+" > Create skill > Upload a skill.
+3. **Allow the hosts:** claude.ai > Settings > Capabilities. Turn on code execution and network egress. Unless the
+   domain allowlist is "All domains", add these under "Additional allowed domains": `api.marketdata.app`,
+   `cdn.cboe.com`, `cdn-api.cboe.com`, `financialmodelingprep.com`, `api.massive.com`.
+4. **Start a new chat** (a chat that was open before keeps the old network settings) and ask, for example, "NVDA
+   期权分析". The answer comes with `chart.html` and the report as files.
+5. **Delete the ZIP** from `dist/` when the skill is there.
+
+**The keys are plain text inside the package.** Anthropic advises against keys in a skill, because everyone it is shared
+with receives its files. Keep this one to yourself: do not share the skill, send the ZIP or commit it. If a key does get
+out, create a new one in the provider's dashboard and build and upload the package again.
+
+| | Phone app, claude.ai chat | Claude Duet |
+|---|---|---|
+| The analysis, on the latest released session | yes | yes |
+| A newer session: Massive's trades (after midnight New York) | yes | yes |
+| A newer session: Barchart's quotes | only from a screenshot you send: a chat has no browser | yes, in its own browser |
+| IV Rank, open-interest changes, snapshots | no: nothing is kept between chats | no |
+
+- **One internet address at a time** (step 2): after a run there, MarketData.app refuses the token on your computer for 5
+  minutes, and the other way round.
+- **Credits:** every new chat downloads its chains again. Runs there leave the market context out (33 credits).
+- **To update** the skill or a key, build and upload again and let the new one replace the old one (if claude.ai refuses
+  the name, delete the old skill first).
 
 ---
 
@@ -401,6 +447,43 @@ folder, the output goes to `~/oa-output/` instead.
   option-chain problem (the message says which); 2 a usage error.
 - VIX in the ticker view is refused (VIX options settle to VIX futures): use `--market`. DJX is not
   supported yet. Foreign listings (`SHOP.TO`, `0700.HK`) are refused: use the US listing or ADR.
+
+**The newest session.** MarketData.app releases a session's chain at 09:30 New York on the next trading day. Until then
+Claude reads one expiry's closing quotes on Barchart in a browser, saves them as a CSV file, and this command checks them
+against the trades of Massive's free plan (stocks and ETFs):
+
+```bash
+python scripts/double_check.py ACME --expiration 2026-11-27 --quotes acme.csv --strikes 104C
+```
+
+```
+ACME options expiring 2026-11-27, on the close of 2026-11-24: double-checked (4 of 5 contracts agree)
+  stock close   : 100.00 (FMP)
+  expected move : 1sd +-3.6% (96.45-103.55), 99 straddle 2.930, IV 40.0%
+  contract      bid     ask   price      IV   delta  P(ITM)  Massive  volume  check
+  99C          1.96    1.98   1.965   40.0%    0.62     60%    1.967      40  agree
+  101C         0.97    0.99   0.979   40.0%    0.40     38%    0.981      40  agree
+  104C         0.74    0.76   0.746   40.0%    0.14     13%    0.247      40  differ
+  99P          0.96    0.98   0.965   40.0%   -0.38     40%    0.967      40  agree
+  101P         1.97    1.99   1.979   40.0%   -0.60     62%    1.981      40  agree
+```
+
+(Made-up numbers; the 104 call differs because one digit of its quote was misread.)
+
+| Option | Default | What it does |
+|---|---|---|
+| `TICKER` | required | a US stock or ETF |
+| `--expiration DATE` | required | the expiry, `YYYY-MM-DD` |
+| `--quotes FILE` | none: Massive's trades alone | Barchart's table as CSV: `type,strike,bid,ask,iv,delta,volume,open_interest` |
+| `--strikes LIST` | none | contracts to check besides the two strikes around the close, e.g. `105C,95P` |
+| `--session DATE` | the last finished session | the session of the quotes |
+| `--spot PRICE` | FMP's close, else Massive's | the closing price of the stock |
+| `--out DIR` | `./oa-output/<TICKER>_<session>/` | the output folder (`double_check_<expiration>.json`) |
+
+- It needs `MASSIVE_API_KEY`; Massive gives a session's trades after midnight New York, so in the evening the result says
+  "one source: Barchart". It sends 5 or 6 requests, a minute's allowance of the free plan.
+- A contract agrees when Massive's volume-weighted price of the last 15 minutes, moved to the stock's close, lies within
+  Barchart's bid and ask (give or take $0.02 or 3%).
 
 ### Option 3: local web UI
 
@@ -546,7 +629,8 @@ point `OA_TEST_DATA` at that folder to run the checks, otherwise they are skippe
 | Symptom | Cause / fix |
 |---|---|
 | `CBOE error: CBOE's own firewall refuses SPY.json (HTTP 403, Cloudflare's block page ...)` | No `MARKETDATA_TOKEN` is set, or the program started before it was set: section 1, step 2; then open a new terminal and restart Claude and `ui/server.py`. CBOE has blocked its free chain files since December 2026; nothing on your side fixes that |
-| `MarketData.app error: the token was rejected (HTTP 401)` | Create a new token in the MarketData.app dashboard and set `MARKETDATA_TOKEN` again |
+| `the network of this session does not allow api.marketdata.app ...` | A sandbox or a company proxy refused the host. On claude.ai: section 1, step 10, point 3, then a new chat. Elsewhere: allow the hosts of section 1, step 3 |
+| `MarketData.app error: the token was rejected (HTTP 401)` | Create a new token in the MarketData.app dashboard and set `MARKETDATA_TOKEN` again (and rebuild the claude.ai package) |
 | `MarketData.app error: access refused (HTTP 403)` | The token was used from another internet address (another computer, a VPN) less than 5 minutes ago. Wait 5 minutes, then run again |
 | `MarketData.app error: no credits left (HTTP 429 ...)` | The day's credits are used up. New ones arrive at 09:30 New York; symbols already downloaded for this session still work |
 | `no implied volatilities in MarketData.app's chain of OEX` | MarketData.app gives no IV and greeks for OEX, XEO, DJX, MRUT and XND. Use SPX, XSP, NDX or RUT |
@@ -571,6 +655,7 @@ point `OA_TEST_DATA` at that folder to run the checks, otherwise they are skippe
 | "intraday data: the session has not closed" | CBOE's feed, run during market hours: values change, nothing is saved. Run after 16:15 New York for closing data |
 | "option quotes are from the overnight (GTH) session" | CBOE's feed, SPX, XSP and VIX after 20:15 New York: option quotes are overnight quotes while the index is the 16:00 close. Expected; nothing is saved |
 | "quotes are from ..., n trading day(s) old" | A newer session should be out already. Try `--refresh`; run `marketdata_client.py check` |
+| "a newer session (...) has closed; MarketData.app releases its chain at ..." | Expected between the close and 09:30 New York the next trading day. Ask Claude for the newest session (section 2) or run again after that time |
 | Wide spreads, empty strategy tables | After the close spreads widen; the screens drop quotes wider than 25% of the mid and contracts with open interest below 100 |
 | `ModuleNotFoundError: pandas` / `pyarrow` | Run `python -m pip install -r requirements.txt` with the same Python |
 | Windows says `python` is not found | Use `py`, e.g. `py scripts/analyze.py NVDA` |

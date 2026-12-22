@@ -6,16 +6,20 @@ and the open-interest change are available)."""
 import json
 import re
 import sys
-from datetime import date
+from datetime import date, datetime
+from urllib.parse import urlsplit
 
 import pytest
 
 import analyze
 import chain as CH
 import config as C
+import double_check
 import fetch
+import fmp_client as FC
 import history as H
 import massive_client as MC
+import package_skill
 import snapshot
 import synth
 import winenv
@@ -76,6 +80,8 @@ def parser_options(parser) -> set[str]:
 SCRIPT_OPTIONS = {
     "analyze.py": parser_options(analyze.build_parser()),
     "snapshot.py": parser_options(snapshot.build_parser()),
+    "double_check.py": parser_options(double_check.build_parser()),
+    "package_skill.py": parser_options(package_skill.build_parser()),
     "server.py": parser_options(server.build_parser()),
     "cboe_client.py": set(),
     "fmp_client.py": set(),
@@ -140,6 +146,22 @@ def test_readme_options_tables_match_argparse():
     sn = next(t for t in tabs if t[0][0] == "Option" and "`--rebuild-summary`" in {r[0] for r in t})
     assert {o.split()[0] for o in first_column_options(an)} == SCRIPT_OPTIONS["analyze.py"]
     assert first_column_options(sn) == SCRIPT_OPTIONS["snapshot.py"] - {"--out"}   # -o / --out: the old alias
+
+
+def test_double_check_is_documented_as_it_is():
+    dc = next(t for t in tables(TEXT["README.md"]) if t[0][0] == "Option" and "`--quotes FILE`" in {r[0] for r in t})
+    assert {o.split()[0] for o in first_column_options(dc)} == SCRIPT_OPTIONS["double_check.py"]
+    statuses = {"double-checked", "sources differ", "one source: Barchart", "one source: Massive"}
+    assert set(re.findall(r'status = "(.+?)"', (SKILL / "scripts/double_check.py").read_text(encoding="utf-8"))) == statuses
+    table = next(t for t in tables(TEXT["SKILL.md"]) if t[0][0] == "Status")
+    assert {row[0].strip("`") for row in table[1:]} == statuses
+
+
+@pytest.mark.parametrize("name", ["SKILL.md", "README.md"])
+def test_every_host_is_named_for_the_allowlist(name):
+    """A sandbox lets a run through only when the user allows every host the clients ask."""
+    hosts = {urlsplit(u).hostname for u in (C.MARKETDATA_BASE, C.MASSIVE_BASE, FC.OFFICIAL_BASE)} | set(C.CBOE_HOSTS)
+    assert len(hosts) == 5 and not [h for h in hosts if f"`{h}`" not in TEXT[name]]
 
 
 @pytest.mark.parametrize("name", DOCS)
@@ -221,15 +243,16 @@ def calendar_mismatch() -> dict:
 def runs(synth_data, tmp_path_factory):
     """Ticker runs: SPY (chains from MarketData.app), NDX, XSP without Massive; ACME (FakeMassive) and SPX (FakeMassive
     with a calendar mismatch) with a seeded history store. Market runs: MarketData.app without Massive, and CBOE with
-    it (and the mismatch)."""
+    it (and the mismatch). The MarketData.app runs take place in the evening, when a newer session has closed."""
     def run(key: str, massive, store=None, marketdata=False) -> dict:
         cboe, fmp = fakes_for(synth_data)
+        now = datetime(2026, 11, 6, 17, 0, tzinfo=CH.NY) if marketdata else NOW
         if marketdata:
-            cboe = marketdata_client(synth_data, tmp_path_factory.mktemp("cache"), NOW)
+            cboe = marketdata_client(synth_data, tmp_path_factory.mktemp("cache"), now)
         store = store or tmp_path_factory.mktemp("history")
         if key == "MARKET":
-            return analyze.run_market(client=cboe, fmp=fmp, now=NOW, data_dir=store, massive=massive)[0]
-        return analyze.run_analysis(key, client=cboe, fmp=fmp, now=NOW, data_dir=store, massive=massive)[0]
+            return analyze.run_market(client=cboe, fmp=fmp, now=now, data_dir=store, massive=massive)[0]
+        return analyze.run_analysis(key, client=cboe, fmp=fmp, now=now, data_dir=store, massive=massive)[0]
 
     out = {"ticker": [run(t, fetch.MassiveState(None), marketdata=t == "SPY") for t in ("SPY", "NDX", "XSP")],
            "market": [run("MARKET", fetch.MassiveState(None), marketdata=True),

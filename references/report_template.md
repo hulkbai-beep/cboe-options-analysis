@@ -8,8 +8,8 @@ layouts, the sentence templates and the wording rules. The market thermometer ha
 ## Rules (apply to every section)
 
 **Numbers**
-- Every number comes from `metrics.json`. Copy it; never estimate, recompute, interpolate or fill in a
-  `null`.
+- Every number comes from `metrics.json`; only the table of a newer session in section 4 comes from
+  `double_check_<expiration>.json`. Copy it; never estimate, recompute, interpolate or fill in a `null`.
 - **Allowed changes:**
   - unit display: a fraction as a percent (0.0587 → 5.9%); an IV difference or a skew in vol points
     (0.046 → 4.6 vol points);
@@ -161,6 +161,9 @@ No conclusions, no advice, nothing that is not in `metrics.json`.
 **Layout:** a two-column table (Item | Value). Then the warnings as a short bullet list:
 - every entry of `data_quality.warnings`, translated faithfully;
 - a stale feed (`data_quality.stale.is_stale`, `data_quality.stale.business_days_behind`) first of all;
+- a newer session that MarketData.app has not released yet (`data_quality.newer_session.session`,
+  `data_quality.newer_session.released_at`): this report is one session behind, except the newer-session table of
+  section 4;
 - overnight quotes: option prices come from the overnight (GTH) session while the underlying is still the
   last close, and the spot used is the first expiry's forward;
 - intraday data (`data_quality.session_closed` false): values change during the day and nothing was
@@ -203,6 +206,14 @@ The full market view is `python scripts/analyze.py --market`.
 earnings event. For indices, name AM settlement (`settlement` "AM": the final value is set at the 09:30
 open on the expiry date). If an `atm_iv_source` is `cboe_fallback`, say that expiry's ATM IV is the data
 source's own because the straddle price could not be inverted.
+
+**A newer session** (`data_quality.newer_session` set and `double_check_<expiration>.json` written, see "The newest
+session" in SKILL.md): open the section with that file's numbers under a line of their own, "Close of {session}: {status}
+({n} of {n} contracts agree)", then head the table above "Close of {as_of}".
+- One row per expiry: Expiry | DTE | Stock close | 1σ range | ±1σ | ATM straddle | ATM IV.
+- One row per contract asked about or held: Contract | Bid | Ask | Price | IV | Delta | Chance in the money | Price from
+  Massive's trades.
+- "one source: ..." and "sources differ" keep those words, with the reason. The two tables are never compared.
 
 ### 5. Earnings (财报)
 **Fields:**

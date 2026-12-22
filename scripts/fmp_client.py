@@ -15,7 +15,8 @@ FMP is optional here: without FMP_API_KEY the analysis runs on the option chains
   (or return None via try_get) instead of crashing an analysis.
 - A host that sends no HTTP response (timeout, refused, DNS) is tried twice; after that the
   client raises Unreachable at once for every later request, so a down proxy fails a run in
-  about one timeout instead of retrying each endpoint.
+  about one timeout instead of retrying each endpoint. A network that does not allow the host
+  (egress.py) is Unreachable at the first request.
 
 Connection settings (environment variables):
   FMP_API_KEY       required. Official FMP key, or the token a proxy service gave you.
@@ -56,6 +57,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import config as C
+import egress
 import tls
 
 OFFICIAL_BASE = "https://financialmodelingprep.com"
@@ -301,6 +303,8 @@ class FMPClient:
         )
 
     def _unreachable_hint(self, exc):
+        if egress.refused(exc):
+            return egress.message(self.host)
         msg = f"cannot reach {self.host}: {getattr(exc, 'reason', exc)}."
         if _is_timeout(exc):
             msg += (f" The server sent no response within {self.timeout:g}s (tried twice). It may be "
@@ -390,7 +394,7 @@ class FMPClient:
                 if _is_cert_error(e):
                     raise FMPError(self._cert_hint(e))
                 no_response += 1
-                if no_response >= NETWORK_ATTEMPTS:
+                if no_response >= NETWORK_ATTEMPTS or egress.refused(e):
                     self.unreachable = self._redact(self._unreachable_hint(e))
                     raise Unreachable(self.unreachable)
                 print(f"[fmp] no response from {self.host} on {endpoint} ({getattr(e, 'reason', e)}); "
@@ -408,6 +412,9 @@ class FMPClient:
             if status == 401 or "invalid api key" in low:
                 hint = "" if self.is_official else " (proxy: run `fmp_client.py check` to re-detect the request format)"
                 raise InvalidKey(f"key rejected on {endpoint}: {msg or status}{hint}")
+            if status == 403 and egress.refused(body=body):
+                self.unreachable = egress.message(self.host)
+                raise Unreachable(self.unreachable)
             if status in (402, 403) or any(m in low for m in RESTRICTED_MARKERS):
                 detail = (msg or body or f"HTTP {status}").strip().replace("\n", " ")[:160]
                 raise RestrictedEndpoint(f"{endpoint}: not included in your plan ({detail})")
@@ -563,6 +570,11 @@ def _cmd_get(endpoint, kvs):
 def main(argv):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        from winenv import load_user_env
+        load_user_env()
+    except Exception:
+        pass
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0

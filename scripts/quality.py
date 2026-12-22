@@ -1,7 +1,8 @@
 """
 data_quality blocks (plan 4.4, 5.1, 5.3, 5.8): counts, self-checks and the warnings with their i18n ids.
-Shared by the ticker mode and every member of the market mode. calendar_check() compares the exchange holiday
-calendar (Massive, optional) with config.MARKET_HOLIDAYS / EARLY_CLOSES in both modes.
+Shared by the ticker mode and every member of the market mode. newer_session() names a finished session that
+MarketData.app has not released yet, and calendar_check() compares the exchange holiday calendar (Massive, optional)
+with config.MARKET_HOLIDAYS / EARLY_CLOSES, both once per run in both modes.
 """
 from __future__ import annotations
 
@@ -58,6 +59,17 @@ def data_quality(ctx: dict, now=None) -> dict:
     if cm30 is not None and iv30 is not None and abs(iv30 - cm30) > C.IV30_CHECK_TOL:
         add_warning(dq, "iv30_check", (f"{iv30:.1%}", f"{cm30:.1%}"))
     return dq
+
+
+def newer_session(dq: dict, as_of, source: str, now=None) -> None:
+    """dq["newer_session"]: {session, released_at} when a later session has finished whose chain MarketData.app has not
+    released yet, with the newer_session warning (this run is then one session behind the market); else None."""
+    last = CH.last_closed_trading_day(now)
+    release = CH.open_dt(CH.next_trading_day(last))
+    dq["newer_session"] = None
+    if source == "marketdata" and last > as_of and CH.to_ny(now) < release:
+        dq["newer_session"] = {"session": last, "released_at": CH.iso(release)}
+        add_warning(dq, "newer_session", (last, f"{release:%Y-%m-%d %H:%M}", as_of))
 
 
 def calendar_check(dq: dict, rows, reason: str | None, today) -> dict:
