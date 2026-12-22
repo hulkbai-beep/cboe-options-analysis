@@ -130,7 +130,7 @@ def implied_from_straddle(price: float, f: float, k: float, t: float, disc: floa
 
 
 def wing(e: pd.DataFrame, kind: str) -> float | None:
-    """CBOE IV interpolated at delta -0.25 (puts) or +0.25 (calls) over |delta| in SKEW_DELTA_BAND."""
+    """The feed's IV interpolated at delta -0.25 (puts) or +0.25 (calls) over |delta| in SKEW_DELTA_BAND."""
     lo, hi = C.SKEW_DELTA_BAND
     base = e[(e["type"] == kind) & e["valid_quote"] & e["valid_iv"] & e["delta"].notna()]
     if kind == "P":

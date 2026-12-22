@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Client for CBOE's free delayed-quotes feed (plan 4.2) with the cache rules of plan 3.6.
+Client for CBOE's free delayed-quotes feed (plan 4.2) with the cache rules of plan 3.6: the option chains when no
+MarketData.app token is set (fetch.make_chain), and the volatility-index histories always.
 
 - get_chain("NVDA" | "_SPX" | "BRK.B") -> the parsed JSON of the whole option chain (every expiry and strike).
 - get_index_history("VIX") -> [{"date": date, "close": float}, ...] oldest first, from CBOE's volatility-index CSVs.
@@ -9,9 +10,12 @@ Client for CBOE's free delayed-quotes feed (plan 4.2) with the cache rules of pl
   CboeUnreachable with the reason, the certificate the network presented and what was trusted (no retry).
 - Every request sends Accept-Encoding: gzip and is decompressed by hand: urllib does not do it, and CBOE's
   403 "AccessDenied" body for an unknown symbol is gzip too. That 403 raises NotFound (no retry).
-- A 403 without AccessDenied (a Cloudflare or proxy block), 429, 5xx and network errors are tried
-  CBOE_ATTEMPTS times (waits CBOE_BACKOFF) and then raise CboeUnreachable. After CBOE_NO_RESPONSE_LIMIT
-  consecutive tries without any HTTP response, every later request of the client fails at once.
+- A 403 with Cloudflare's block page is CBOE's own firewall refusing the request, as its chain feed has done since
+  December 2026: CboeBlocked (no retry), and the client's later chain requests fail at once. The volatility-index
+  histories are not affected.
+- Any other 403 (a proxy?), 429, 5xx and network errors are tried CBOE_ATTEMPTS times (waits CBOE_BACKOFF) and then
+  raise CboeUnreachable. After CBOE_NO_RESPONSE_LIMIT consecutive tries without any HTTP response, every later
+  request of the client fails at once.
 - Requests of one process are at least CBOE_MIN_INTERVAL seconds apart.
 
 Cache ($OA_CACHE_DIR, default ~/.cache/cboe-options; file names hold only the symbol):
@@ -60,21 +64,29 @@ SOURCE = "CBOE delayed quotes"
 _SYMBOL = re.compile(r"^[A-Z0-9_.]{1,12}$")
 _INDEX = re.compile(r"^[A-Z0-9]{1,12}$")
 _ACCESS_DENIED = b"<Code>AccessDenied</Code>"
+_BLOCK_PAGE = b"Attention Required! | Cloudflare"      # the title of Cloudflare's "you have been blocked" page
+_USE_MARKETDATA = ("set MARKETDATA_TOKEN to take the chains from MarketData.app's free end-of-day data instead "
+                   "(SKILL.md, Setup)")
 _GZIP_MAGIC = b"\x1f\x8b"
 _THROTTLE_LOCK = threading.Lock()
 _LAST_REQUEST = [None]            # monotonic time of the latest request of this process
 
 
-class CboeError(Exception):
+class CboeError(CH.ChainError):
     """Any failure getting usable data from CBOE."""
+    source, script = "CBOE", "cboe_client.py"
 
 
-class NotFound(CboeError):
+class NotFound(CboeError, CH.SymbolNotFound):
     """CBOE has no such symbol (HTTP 403 with an S3 AccessDenied body, or 404)."""
 
 
 class CboeUnreachable(CboeError):
     """No usable HTTP response after the retries (network, proxy, TLS, 429, 5xx, a blocking 403)."""
+
+
+class CboeBlocked(CboeUnreachable):
+    """CBOE's own firewall refuses the request (HTTP 403 with Cloudflare's block page): trying again cannot help."""
 
 
 @dataclass
@@ -221,6 +233,7 @@ class CboeClient:
         self.last_raw: bytes | None = None
         self._no_response = 0
         self._down = None
+        self._blocked = None                        # why every later chain request fails (CBOE blocks its chain feed)
 
     # ------------------------------------------------------------------ public API
     def get_chain(self, cboe_symbol: str) -> dict:
@@ -238,7 +251,7 @@ class CboeClient:
                 self._keep(cached[1])
                 return self._from_cache(sym, cached[0], payload, "cache")
         cond = _conditional(cached[0]) if (cached and not self.refresh) else {}
-        resp = self._fetch(url, cond)
+        resp = self._fetch_chain(url, cond)
         if resp is None and not cached:
             raise CboeError(f"CBOE answered 304 Not Modified to an unconditional request for {sym}")
         if resp is None:                                   # 304: the cached copy is current
@@ -248,7 +261,7 @@ class CboeClient:
                 self._write_meta("chains", sym, meta)
                 self._keep(cached[1])
                 return self._from_cache(sym, meta, payload, "revalidated")
-            resp = self._fetch(url, {})                    # unreadable cache: fetch it whole
+            resp = self._fetch_chain(url, {})              # unreadable cache: fetch it whole
         payload = self._parse_chain(resp.body, sym)
         facts = chain_session_facts(payload)
         if facts["overnight"] and cached:
@@ -420,6 +433,16 @@ class CboeClient:
                     self._sleep(wait)
             _LAST_REQUEST[0] = time.monotonic()
 
+    def _fetch_chain(self, url: str, extra_headers: dict) -> _Response | None:
+        """_fetch() of a chain: once CBOE has blocked one, the others fail without a request."""
+        if self._blocked:
+            raise CboeBlocked(self._blocked)
+        try:
+            return self._fetch(url, extra_headers)
+        except CboeBlocked as e:
+            self._blocked = f"{e}: {_USE_MARKETDATA}"
+            raise CboeBlocked(self._blocked) from None
+
     def _fetch(self, url: str, extra_headers: dict) -> _Response | None:
         """One logical GET with retries. None = 304 Not Modified."""
         if self._down:
@@ -450,6 +473,10 @@ class CboeClient:
                     body = raw
                 if e.code == 404 or (e.code == 403 and _ACCESS_DENIED in body):
                     raise NotFound(f"CBOE has no data for {url.rsplit('/', 1)[-1]} (HTTP {e.code})") from None
+                if e.code == 403 and _BLOCK_PAGE in body:
+                    raise CboeBlocked(f"CBOE's own firewall refuses {url.rsplit('/', 1)[-1]} (HTTP 403, Cloudflare's "
+                                      "block page; not a problem of your network, and trying again does not "
+                                      "help)") from None
                 if e.code in (403, 429) or e.code >= 500:
                     last = f"HTTP {e.code}" + (" (blocked by a firewall or proxy?)" if e.code == 403 else "")
                     continue
@@ -580,14 +607,14 @@ def check(symbol: str = "SPY") -> int:
     print(f"  request         {url}")
     try:
         try:
-            resp = client._fetch(url, {})
+            resp = client._fetch_chain(url, {})
         except NotFound:
             if sym.startswith("_") or not sym.isalpha():
                 raise
             print(f"  {sym} not found; trying the index symbol _{sym}")
             sym = "_" + sym
             url = C.CBOE_CHAIN_URL.format(symbol=sym)
-            resp = client._fetch(url, {})
+            resp = client._fetch_chain(url, {})
         payload = client._parse_chain(resp.body, sym)
     except CboeError as e:
         print(f"  error           {e}")

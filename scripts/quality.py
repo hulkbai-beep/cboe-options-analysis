@@ -28,12 +28,13 @@ def data_quality(ctx: dict, now=None) -> dict:
     ts = mods.get("term_structure") or {}
     fwd = ts.get("forward_vols") or []
     vq = info.get("valid_quote_share")
-    stale = CH.stale_info(s["as_of"], now)
+    stale = CH.stale_info(s["as_of"], now, s["source"])
     gc = ctx.get("gamma_check") or {"corr": None, "median_ratio": None, "ok": None}
     ipc = iv_price_check(sf)
     dq = {
-        "delay_note": C.DELAY_NOTE, "session_closed": bool(s["closed"]), "overnight_quotes": bool(s["overnight_quotes"]),
-        "stale": stale, "prev_close_rolled": bool(s.get("prev_close_rolled")),
+        "delay_note": C.DELAY_NOTES[s["source"]], "session_closed": bool(s["closed"]),
+        "overnight_quotes": bool(s["overnight_quotes"]), "stale": stale,
+        "prev_close_rolled": bool(s.get("prev_close_rolled")),
         "missing_quote_share": (1.0 - vq) if vq is not None else None,
         "crossed_quotes": info.get("crossed_quotes"), "iv_outliers": info.get("iv_outliers"),
         "negative_forward_variance": int(sum(1 for f in fwd if f["negative_variance"])),

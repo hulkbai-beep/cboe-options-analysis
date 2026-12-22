@@ -625,7 +625,7 @@ def bs_gamma(spot, k, sig, t):
 
 
 def gamma_arrays(session: dict, x: pd.DataFrame) -> dict:
-    """The contracts in the GEX (OI > 0, valid IV, CBOE gamma present) and the gamma profile on the price grid."""
+    """The contracts in the GEX (OI > 0, valid IV, the feed's gamma present) and the gamma profile on the price grid."""
     g = x[(x["open_interest"] > 0) & x["valid_iv"] & x["gamma"].notna()]
     S = float(session["spot"])
     prof_g = g if session["closed"] else g[g["dte"] >= 1]
@@ -672,7 +672,7 @@ def build_gamma(ctx: dict) -> dict:
     if zero is None:
         add_note(out, f"no zero-gamma level within +-{C.GEX_GRID_PCT:.0%} of spot")
     if regime == "near_zero":
-        add_note(out, "the gamma profile at spot and CBOE's net gamma have opposite signs: gamma is near zero")
+        add_note(out, "the gamma profile at spot and the feed's net gamma have opposite signs: gamma is near zero")
     if not s["closed"]:
         add_note(out, "intraday: the profile leaves out contracts expiring today")
     add_note(out, "dollar gamma per 1% move; magnitudes depend on conventions, read the sign and the zero-gamma level")
@@ -693,7 +693,8 @@ def build_flow(ctx: dict) -> dict:
     x, as_of = ctx["x"], ctx["as_of"]
     q = x[(x["volume"] >= C.UA_MIN_VOLUME)
           & ((x["open_interest"] == 0) | (x["volume"] / x["open_interest"].where(x["open_interest"] > 0) >= C.UA_VOL_OI))].copy()
-    last_ok = (q["last_trade_price"] > 0) & (q["ltt_date"] == as_of)
+    # the last trade is of this session: by its date, or by the volume when the feed gives no time (MarketData.app)
+    last_ok = (q["last_trade_price"] > 0) & (q["ltt_date"].isna() | (q["ltt_date"] == as_of))
     q["px"] = q["mid"].where(q["mid"].notna(), q["last_trade_price"].where(last_ok))
     q["premium"] = q["volume"] * q["px"] * C.MULTIPLIER
     q = q[q["px"].notna()].sort_values("premium", ascending=False).head(C.UA_TOP)

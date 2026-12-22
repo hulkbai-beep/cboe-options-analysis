@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Options analysis of one US stock, ETF or index from CBOE's delayed option chain (plus optional FMP and Massive
-data), or the market risk thermometer: writes metrics.json (every computed number) and a self-contained chart.html.
+Options analysis of one US stock, ETF or index from its whole option chain (plus optional FMP and Massive data), or
+the market risk thermometer: writes metrics.json (every computed number) and a self-contained chart.html. The chains
+are MarketData.app's end-of-day data when MARKETDATA_TOKEN is set, else CBOE's delayed quotes.
 
   python scripts/analyze.py TICKER [--out DIR] [--data-dir DIR] [--refresh] [--no-save] [--no-market-context]
   python scripts/analyze.py --market [--out DIR] [--data-dir DIR] [--refresh] [--no-save]
@@ -9,12 +10,13 @@ data), or the market risk thermometer: writes metrics.json (every computed numbe
   --market             the market view (SPX, SPY, QQQ, IWM, VIX) instead of one ticker
   --out                output folder (default ./oa-output/<TICKER>_<as_of>/ or ./oa-output/MARKET_<as_of>/)
   --data-dir           history store (default $OA_DATA_DIR, else ~/options-data)
-  --refresh            ignore the CBOE, FMP and Massive caches and fetch again
+  --refresh            ignore the caches and fetch again (a MarketData.app chain does not change after its session, so
+                       only a newer session is downloaded)
   --no-save            do not store today's chain and summary row in the history store
-  --no-market-context  skip the SPX / VIX market context (two fewer CBOE requests)
+  --no-market-context  skip the SPX / VIX market context (two fewer chains; 33 MarketData.app credits)
 
-Exit codes: 0 done (also when FMP or Massive is unavailable); 1 the analysis could not run (unknown symbol, CBOE
-unreachable, no live contracts, VIX refused in ticker mode); 2 usage problem (bad arguments).
+Exit codes: 0 done (also when FMP or Massive is unavailable); 1 the analysis could not run (unknown symbol, no
+option chain from the source, no live contracts, VIX refused in ticker mode); 2 usage problem (bad arguments).
 The report (report.md) is written by Claude from metrics.json with references/report_template.md or
 references/market_template.md. No API key is ever printed.
 """
@@ -46,7 +48,6 @@ import market as MK
 import modules as M
 import quality as Q
 import strategies as ST
-from cboe_client import CboeClient, CboeError
 from symbols import SymbolRejected, normalize
 
 TICKER_KEYS = ("mode", "ticker", "as_of", "quote_time", "data_source", "snapshot", "data_quality", "market_context",
@@ -72,7 +73,6 @@ MODULE_ORDER = (
 )
 SCRIPTS_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPTS_DIR.parent
-CBOE_SOURCE = "CBOE delayed quotes (~15 min)"
 MASSIVE_SOURCE = "Massive API"
 # ctx key -> load_all key: the Massive rows the module builders read
 MASSIVE_CTX = {"short_interest_rows": "short_interest", "short_interest_reason": "short_interest_reason",
@@ -140,11 +140,12 @@ def fmp_data_source(connection: dict | None) -> str | None:
     return f"FMP stable API via third-party proxy {host}"
 
 
-def data_source(fmp_connection: dict | None, massive_connection: dict | None = None) -> str:
-    """CBOE, then FMP's route (or "; FMP not configured"); " + Massive API" only when Massive is configured."""
-    src = fmp_data_source(fmp_connection)
+def data_source(source: str, fmp_connection: dict | None, massive_connection: dict | None = None) -> str:
+    """The chain source (session["source"]), then FMP's route (or "; FMP not configured"); " + Massive API" only when
+    Massive is configured."""
+    chains, src = C.CHAIN_LABELS[source], fmp_data_source(fmp_connection)
     extra = f" + {MASSIVE_SOURCE}" if massive_connection else ""
-    return f"{CBOE_SOURCE} + {src}{extra}" if src else f"{CBOE_SOURCE}{extra}; FMP not configured"
+    return f"{chains} + {src}{extra}" if src else f"{chains}{extra}; FMP not configured"
 
 
 def config_snapshot() -> dict:
@@ -210,8 +211,8 @@ def _versions() -> dict:
 
 
 def _clients(client, fmp, refresh: bool, massive=None):
-    """(CBOE client, FmpState, MassiveState): the given clients, else ones made from the environment."""
-    cboe = client if client is not None else CboeClient(refresh=refresh)
+    """(chain client, FmpState, MassiveState): the given clients, else ones made from the environment."""
+    cboe = client if client is not None else fetch.make_chain(refresh)
     if isinstance(fmp, fetch.FmpState):
         fs = fmp
     elif fmp is not None:
@@ -227,6 +228,12 @@ def _clients(client, fmp, refresh: bool, massive=None):
     return cboe, fs, ms
 
 
+def _marketdata(cboe) -> dict | None:
+    """describe() of a MarketData.app client; None when the chains come from CBOE."""
+    desc = cboe.describe() if hasattr(cboe, "describe") else {}
+    return desc if "credits" in desc else None
+
+
 def _meta(cboe, fs, ms, calls0, started, errors, mods, notes, skipped, fetched_at) -> dict:
     cb_calls = int(cboe.stats["network_calls"]) - calls0[0]
     cb_hits = int(cboe.stats["cache_hits"]) - calls0[1]
@@ -234,13 +241,18 @@ def _meta(cboe, fs, ms, calls0, started, errors, mods, notes, skipped, fetched_a
     f_calls, f_hits = f_calls - calls0[2], f_hits - calls0[3]
     m_calls, m_hits = ms.calls()
     m_calls, m_hits = m_calls - calls0[4], m_hits - calls0[5]
-    cdesc = cboe.describe() if hasattr(cboe, "describe") else {"source": "CBOE delayed quotes"}
+    md = _marketdata(cboe)                                # then "cboe" is the client of the index histories
+    cdesc = md["index"] if md else cboe.describe() if hasattr(cboe, "describe") else {"source": "CBOE delayed quotes"}
+    md_calls = md["calls"] - calls0[6] if md else 0
     fdesc, mdesc = fs.describe(), ms.describe()
     return {
         "network_calls": cb_calls + f_calls + m_calls, "cache_hits": cb_hits + f_hits + m_hits,
         "restricted": list(fs.restricted) + list(ms.restricted), "errors": list(errors), "skipped": dict(skipped),
         "modules_unavailable": _unavailable(mods), "notes": list(notes) + list(fs.notes) + list(ms.notes),
-        "connection": {"cboe": {**{k: cdesc.get(k) for k in ("source", "base", "redirected_to")}, "calls": cb_calls},
+        "connection": {"marketdata": ({"source": md["source"], "base": md["base"], "calls": md_calls,
+                                       "credits": md["credits"]} if md else None),
+                       "cboe": {**{k: cdesc.get(k) for k in ("source", "base", "redirected_to")},
+                                "calls": cb_calls - md_calls},
                        "fmp": ({"route": fdesc.get("route"), "base": fdesc.get("base"),
                                 "tls_verify": fdesc.get("tls_verify"), "calls": f_calls} if fdesc else None),
                        "massive": ({"route": mdesc.get("route"), "base": mdesc.get("base"),
@@ -251,7 +263,8 @@ def _meta(cboe, fs, ms, calls0, started, errors, mods, notes, skipped, fetched_a
 
 
 def _calls0(cboe, fs, ms) -> tuple:
-    return (int(cboe.stats["network_calls"]), int(cboe.stats["cache_hits"])) + fs.calls() + ms.calls()
+    return ((int(cboe.stats["network_calls"]), int(cboe.stats["cache_hits"])) + fs.calls() + ms.calls()
+            + ((_marketdata(cboe) or {"calls": 0})["calls"],))
 
 
 def _today_ny(now) -> dt.date:
@@ -285,7 +298,7 @@ def _snapshot(ctx: dict, data: dict, view) -> dict:
     s, sym, info = ctx["session"], data["sym"], ctx["info"]
     prev_close, change_pct = s.get("prev_close"), s.get("change_pct")
     bars = data.get("bars")
-    if prev_close is None and bars is not None and len(bars):
+    if prev_close is None and bars is not None and len(bars) and not data.get("bars_proxy"):
         before = bars[bars.index < pd.Timestamp(ctx["as_of"])]
         if len(before) and s.get("px"):
             prev_close = float(before.iloc[-1])
@@ -329,9 +342,10 @@ def _market_context(data: dict, ctx: dict, errors: list) -> tuple[dict, dict | N
 
 def run_analysis(ticker: str, client=None, fmp=None, now=None, refresh: bool = False, save: bool = True,
                  market_context: bool = True, data_dir=None, massive=None) -> tuple[dict, dict | None]:
-    """Fetch, compute every module and return (metrics, chart_data) for one ticker (plan 3.4). `client`, `fmp` and
-    `massive` default to clients made from the environment (FMP and Massive are optional).
-    Raises SymbolRejected / ValueError (bad symbol, VIX, no live contracts) and CboeError (NotFound, CboeUnreachable)."""
+    """Fetch, compute every module and return (metrics, chart_data) for one ticker (plan 3.4). `client` (of the option
+    chains), `fmp` and `massive` default to clients made from the environment (FMP and Massive are optional). Raises
+    SymbolRejected / ValueError (bad symbol, VIX, no live contracts) and chain.ChainError (SymbolNotFound for a symbol
+    without options)."""
     normalize(ticker)                                     # refuse VIX / DJX / foreign listings before any request
     started = time.time()
     cboe, fs, ms = _clients(client, fmp, refresh, massive)
@@ -387,7 +401,8 @@ def run_analysis(ticker: str, client=None, fmp=None, now=None, refresh: bool = F
     european = bool(ctx["sf"]["european"].any()) if len(ctx["sf"]) else False
     metrics = {
         "mode": "ticker", "ticker": key, "as_of": as_of, "quote_time": CH.iso(session["feed_time"]),
-        "data_source": data_source(fs.describe(), ms.describe()), "snapshot": _snapshot(ctx, data, view),
+        "data_source": data_source(session["source"], fs.describe(), ms.describe()),
+        "snapshot": _snapshot(ctx, data, view),
         "data_quality": dq, "market_context": mods["market_context"],
         **{k: mods[k] for k in ("expected_move", "term_structure", "skew", "volatility", "earnings", "positioning",
                                 "gamma", "flow", "news", "strategies")},
@@ -431,7 +446,7 @@ def run_analysis(ticker: str, client=None, fmp=None, now=None, refresh: bool = F
 # ---------------------------------------------------------------------------- market mode
 def run_market(client=None, fmp=None, now=None, refresh: bool = False, save: bool = True, universe=None,
                data_dir=None, massive=None) -> tuple[dict, dict | None]:
-    """The market view (plan 7). Raises the CboeError of _SPX when SPX is unavailable."""
+    """The market view (plan 7). Raises the chain.ChainError of _SPX when SPX is unavailable."""
     started = time.time()
     cboe, fs, ms = _clients(client, fmp, refresh, massive)
     calls0 = _calls0(cboe, fs, ms)
@@ -440,7 +455,7 @@ def run_market(client=None, fmp=None, now=None, refresh: bool = False, save: boo
     skipped: dict = {}
     members: dict = {}
     payloads: dict = {}
-    spx_payload = cboe.get_chain("_SPX")                  # SPX is required: its CboeError ends the run (exit 1)
+    spx_payload = cboe.get_chain("_SPX")                  # SPX is required: its ChainError ends the run (exit 1)
     rates, rates_reason = fetch.load_rates(ms, CH.session_from_payload(spx_payload)["as_of"])
     if rates is None and ms.configured:
         skipped["treasury_curve"] = rates_reason
@@ -448,7 +463,7 @@ def run_market(client=None, fmp=None, now=None, refresh: bool = False, save: boo
         key = cboe_sym.lstrip("_")
         try:
             payload = spx_payload if cboe_sym == "_SPX" else cboe.get_chain(cboe_sym)
-        except CboeError as e:
+        except CH.ChainError as e:
             members[key] = {"available": False, "reason": str(e), "kind": kind}
             skipped[key] = str(e)
             continue
@@ -523,8 +538,8 @@ def run_market(client=None, fmp=None, now=None, refresh: bool = False, save: boo
     thermo = MK.thermometer(vix, spx["mods"], hv20, gspc_reason)
 
     # data quality per member
-    dq = {"delay_note": C.DELAY_NOTE, "stale": CH.stale_info(as_of, now), "warnings": [], "warning_ids": [],
-          "members": {}}
+    dq = {"delay_note": C.DELAY_NOTES[s_spx["source"]], "stale": CH.stale_info(as_of, now, s_spx["source"]),
+          "warnings": [], "warning_ids": [], "members": {}}
     for k, m in members.items():
         if not avail(m):
             continue
@@ -578,7 +593,7 @@ def run_market(client=None, fmp=None, now=None, refresh: bool = False, save: boo
                                   "spot": None, "spot_basis": None, "feed_time": None, "overnight_quotes": None})
     metrics = {
         "mode": "market", "as_of": as_of, "quote_time": CH.iso(s_spx["feed_time"]),
-        "data_source": data_source(fs.describe(), ms.describe()),
+        "data_source": data_source(s_spx["source"], fs.describe(), ms.describe()),
         "snapshot": {"as_of": as_of, "feed_time": CH.iso(s_spx["feed_time"]), "universe": universe_rows,
                      "rates": fetch.rates_block(rates, rates_reason, True)},
         "data_quality": dq, "vix": vix, "term_structure": ts,
@@ -727,6 +742,10 @@ def summary(metrics: dict, paths: dict) -> str:
                            f"{gm['zero_gamma']:.2f}" if gm.get("zero_gamma") else f"{gm.get('regime') or 'n/a'}"))
         lines += _massive_lines(m)
     lines.append(_line("API calls", f"{meta['network_calls']} network, {meta['cache_hits']} from cache"))
+    cr = (meta["connection"].get("marketdata") or {}).get("credits")
+    if cr:
+        lines.append(_line("credits", f"{cr['used']} of MarketData.app used"
+                           + (f", {cr['remaining']:,} of {cr['limit']:,} left today" if cr["limit"] else "")))
     for w in m["data_quality"].get("warnings") or []:
         lines.append(_line("WARNING", w))
     for e in meta["errors"]:
@@ -735,7 +754,7 @@ def summary(metrics: dict, paths: dict) -> str:
 
 
 def _redact(text: str) -> str:
-    for name in ("FMP_API_KEY", "MASSIVE_API_KEY"):
+    for name in ("FMP_API_KEY", "MASSIVE_API_KEY", *C.MARKETDATA_TOKEN_ENV):
         key = os.environ.get(name, "").strip()
         if key:
             text = text.replace(key, "***")
@@ -743,13 +762,14 @@ def _redact(text: str) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="Options analysis from CBOE's delayed option chains (FMP and Massive "
-                                             "optional).")
+    ap = argparse.ArgumentParser(description="Options analysis from whole option chains: MarketData.app's end-of-day "
+                                             "data with MARKETDATA_TOKEN set, else CBOE's delayed quotes (FMP and "
+                                             "Massive optional).")
     ap.add_argument("ticker", nargs="?", help="e.g. NVDA, SPY, SPX, BRK.B (not VIX: use --market)")
     ap.add_argument("--market", action="store_true", help="the market view (SPX, SPY, QQQ, IWM, VIX)")
     ap.add_argument("--out", help="output folder (default ./oa-output/<TICKER>_<as_of>/)")
     ap.add_argument("--data-dir", help="history store (default $OA_DATA_DIR, else ~/options-data)")
-    ap.add_argument("--refresh", action="store_true", help="ignore the CBOE, FMP and Massive caches and fetch again")
+    ap.add_argument("--refresh", action="store_true", help="ignore the caches and fetch again")
     ap.add_argument("--no-save", action="store_true", help="do not store today's chain and summary row")
     ap.add_argument("--no-market-context", action="store_true", help="skip the SPX / VIX market context")
     return ap
@@ -784,9 +804,9 @@ def main(argv=None) -> int:
     except SymbolRejected as e:
         print(f"Cannot analyse {args.ticker!r}: {e}", file=sys.stderr)
         return 1
-    except CboeError as e:
-        print(f"CBOE error: {_redact(str(e))}\nRun `python scripts/cboe_client.py check {args.ticker or 'SPY'}` to "
-              "test the connection; an unknown symbol answers HTTP 403.", file=sys.stderr)
+    except CH.ChainError as e:
+        print(f"{e.source} error: {_redact(str(e))}\nRun `python scripts/{e.script} check {args.ticker or 'SPY'}` to "
+              "test the connection.", file=sys.stderr)
         return 1
     except (ValueError, LookupError) as e:
         print(f"Cannot analyse {args.ticker or 'the market'}: {_redact(str(e))}", file=sys.stderr)

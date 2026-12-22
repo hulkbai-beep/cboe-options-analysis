@@ -1,6 +1,8 @@
 """
-Option-chain parsing, the exchange calendar and the session rules (plan 4.3-4.4).
+Option-chain parsing, the exchange calendar and the session rules (plan 4.3-4.4). Chains arrive in the format of
+CBOE's feed; marketdata_client.py turns MarketData.app's answers into it (payload["source"] = "marketdata").
 
+- ChainError and SymbolNotFound: what both chain clients raise.
 - Calendar: trading days (weekends and config.MARKET_HOLIDAYS skipped), 13:00 early closes, busdays().
 - session_info(payload): which trading day the data belongs to (as_of), whether that session has closed,
   whether the option quotes come from the overnight (GTH) session, the data time used for T, the spot and
@@ -31,6 +33,16 @@ NUMERIC = ("bid", "ask", "bid_size", "ask_size", "iv", "delta", "gamma", "theta"
            "percent_change")
 _HOLIDAYS = frozenset(C.MARKET_HOLIDAYS)
 _HOLIDAYS_NP = np.array(sorted(C.MARKET_HOLIDAYS), dtype="datetime64[D]")
+
+
+class ChainError(Exception):
+    """Any failure getting a usable option chain. `source` and `script` name the data source and the client whose
+    check command tests it."""
+    source, script = "Option chain", "cboe_client.py"
+
+
+class SymbolNotFound(ChainError):
+    """The source has no option chain for the symbol."""
 
 
 # ---------------------------------------------------------------------------- calendar
@@ -94,14 +106,16 @@ def last_closed_trading_day(now) -> date:
     return prev_trading_day(d)
 
 
-def stale_info(as_of: date, now) -> dict:
-    """{is_stale, business_days_behind}: trading days after as_of whose session had been open for
-    SESSION_BUFFER_MIN minutes (09:45 New York) by `now`."""
+def stale_info(as_of: date, now, source: str = "cboe") -> dict:
+    """{is_stale, business_days_behind}: trading days after as_of whose data the source had by `now`. CBOE shows a
+    session from SESSION_BUFFER_MIN minutes after its open (09:45 New York); MarketData.app releases a session's
+    closing chain at the open of the next trading day, so there the count starts one trading day later."""
     now = to_ny(now)
     n, d = 0, as_of
     while True:
         d = next_trading_day(d)
-        if d > now.date() or now < open_dt(d) + timedelta(minutes=C.SESSION_BUFFER_MIN):
+        shown = next_trading_day(d) if source == "marketdata" else d
+        if now < open_dt(shown) + timedelta(minutes=C.SESSION_BUFFER_MIN):
             break
         n += 1
     return {"is_stale": n >= 1, "business_days_behind": n}
@@ -141,7 +155,7 @@ def _ny_naive(text) -> datetime | None:
 
 
 def session_info(payload: dict, roots_present) -> dict:
-    """The session facts of one CBOE payload (plan 4.4). roots_present: option roots in the chain (for GTH)."""
+    """The session facts of one chain payload (plan 4.4). roots_present: option roots in the chain (for GTH)."""
     d = payload.get("data") or {}
     feed = feed_time(payload)
     ltt = _ny_naive(d.get("last_trade_time"))
@@ -172,6 +186,7 @@ def session_info(payload: dict, roots_present) -> dict:
         "iv30_cboe": iv30 / 100 if iv30 is not None else None,
         "iv30_change_cboe": iv30_chg / 100 if iv30_chg not in (None, 0.0) else None,
         "symbol": d.get("symbol"), "security_type": d.get("security_type"),
+        "source": payload.get("source") or "cboe",
     }
 
 
@@ -286,7 +301,7 @@ def prepare(key: str, session: dict, frame: pd.DataFrame) -> tuple[pd.DataFrame,
 
 
 def load_payload(payload: dict, key: str) -> tuple[dict, pd.DataFrame, pd.DataFrame, dict]:
-    """(session, all contracts, live standard-root contracts, info) for one CBOE payload."""
+    """(session, all contracts, live standard-root contracts, info) for one chain payload."""
     frame = frame_from_options((payload.get("data") or {}).get("options") or [])
     session = session_info(payload, set(frame["root"].dropna()))
     session["key"] = key

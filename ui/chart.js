@@ -233,7 +233,7 @@
       badges.push(`<span class="oa-badge">${esc(tv("kind_", m.kind))}</span>`);
       if (m.kind_source === "cboe_fallback") badges.push(`<span class="oa-badge warn">${esc(tv("ksrc_", m.kind_source))}</span>`);
     }
-    badges.push(`<span class="oa-badge">${esc(t("badge_delayed"))}</span>`);
+    badges.push(`<span class="oa-badge">${esc(m.feed === "marketdata" ? t("badge_eod") : t("badge_delayed"))}</span>`);
     if (m.overnight_quotes) badges.push(`<span class="oa-badge warn">${esc(t("badge_overnight"))}</span>`);
     if (m.closed === false) badges.push(`<span class="oa-badge warn">${esc(t("badge_intraday"))}</span>`);
     if (m.stale && m.stale.is_stale) badges.push(`<span class="oa-badge warn">${esc(t("badge_stale"))}</span>`);
@@ -754,7 +754,7 @@
       [t("shape"), `${esc(tv("shape_", tm.shape))} · 30/90 ${esc(fmtRatio(tm.ratio_30_90, 3))} · 7/30 ${esc(fmtRatio(tm.ratio_7_30, 3))}`],
       [t("cm_iv"), (tm.cm || []).map(([dd, vv, ex]) => `${esc(t("cm_n", dd))} ${esc(fmtIV(vv))}${ex ? "*" : ""}`).join(" · ") || DASH],
       [t("iv30_ex_event"), esc(fmtIV(v.cm_iv_30d_ex_event))],
-      [t("iv30_cboe"), esc(fmtIV(v.iv30_cboe))],
+      ...(isNum(v.iv30_cboe) ? [[t("iv30_cboe"), esc(fmtIV(v.iv30_cboe))]] : []),
       [t("iv_rank"), rank.available ? esc(t("ivr_v", fmtPctl(rank.value), fmtPctl(rank.pctl), rank.n_obs, tv("window_", rank.window_label))) : esc(reasonOf(rank))],
       [t("iv_rank_ex"), rx.available ? esc(t("ivr_v", fmtPctl(rx.value), fmtPctl(rx.pctl), rx.n_obs, tv("window_", rx.window_label))) : esc(reasonOf(rx))],
       [t("iv_index"), ix.available ? esc(t("ivx_v", ix.symbol, fmtRatio(ix.close), ix.date, fmtPctl(ix.pctl_1y))) : esc(ix.reason || DASH)],
@@ -920,7 +920,8 @@
       `${list(t("dn_rates"), ratesItems(d))}${list(t("dn_calendar"), calendarItems(d))}` +
       `${list(t("dn_history"), hist ? [esc(hist), ...(h.data_dir ? [`<span class="oa-sub">${esc(h.data_dir)}</span>`] : [])] : [])}` +
       `${list(t("dn_connections"), connectionItems(d))}` +
-      `${list(t("dn_approx"), ["approx_surface", "approx_rn", "approx_gex", "approx_oi", "approx_delay"].map(k => esc(t(k))))}</div>`;
+      `${list(t("dn_approx"), [...["approx_surface", "approx_rn", "approx_gex", "approx_oi"].map(k => esc(t(k))),
+        esc(d.meta.feed === "marketdata" ? t("approx_eod") : t("approx_delay"))])}</div>`;
     return card(esc(t("t_notes")), body);
   }
 
@@ -956,13 +957,15 @@
       ...mm.map(x => keepDates(esc(t("cal_row", x.date, x.name, side(x.exchange, x.exchange_close), side(x.config, x.config_close)))))];
   }
 
-  // meta.connection (FMP) and meta.massive_connection: route, base URL and this run's network calls
+  // meta.chain_connection (MarketData.app: calls and credits), meta.connection (FMP) and meta.massive_connection:
+  // route, base URL and this run's network calls
   function connectionItems(d) {
-    const m = d.meta || {};
+    const m = d.meta || {}, md = m.chain_connection, cr = (md || {}).credits || {};
+    const chains = md ? [esc(t("conn_marketdata", md.calls ?? 0, cr.used ?? 0) + (cr.limit ? " · " + t("conn_credits", fmtInt(cr.remaining), fmtInt(cr.limit)) : ""))] : [];
     const one = (name, c, optional) => c
       ? esc(t("conn_v", name, c.route || "", c.base || "", c.calls ?? 0)) + (c.tls_verify === false ? ` · <b>${esc(t("conn_tls_off"))}</b>` : "")
       : `<span class="oa-sub">${esc(optional ? t("conn_none_optional", name) : t("conn_none", name))}</span>`;
-    return [one("FMP", m.connection, false), one("Massive", m.massive_connection, true)];
+    return [...chains, one("FMP", m.connection, false), one("Massive", m.massive_connection, true)];
   }
 
   // ------------------------------------------------------------------ market page pieces

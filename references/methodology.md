@@ -7,8 +7,8 @@ in `meta.config_snapshot`.
 **Principles**
 - **Python computes, Claude explains.** Every figure comes from `scripts/`; the report copies it. No
   figure is estimated in prose.
-- **One snapshot, one time.** Everything is read from one CBOE delayed snapshot of the whole chain. The
-  data time, the session state and the spot used are decided once (section 1.4) and drive every module.
+- **One snapshot, one time.** Everything is read from one snapshot of the whole chain. The data time, the
+  session state and the spot used are decided once (section 1.4) and drive every module.
 - **Risk-neutral, not predictive.** Probabilities and expected moves are implied by option prices. They
   include the premium investors pay for protection and are not forecasts.
 - **Nothing is filled in.** A missing input gives `null` and a reason. A missing module gives
@@ -24,7 +24,8 @@ in `meta.config_snapshot`.
 
 | Data | Source | Used for |
 |---|---|---|
-| Option chain (all expiries and strikes, quotes, IV, Greeks, OI, volume) | CBOE delayed quotes, `cdn.cboe.com/api/global/delayed_quotes/options/{SYMBOL}.json`, about 15 minutes behind, no key | everything except the items below |
+| Option chain (all expiries and strikes, quotes, IV, Greeks, OI, volume) with a MarketData.app token | MarketData.app, `api.marketdata.app/v1/options/chain/{SYMBOL}/`, the closing quotes of the last finished session (section 1.8) | everything except the items below |
+| The same chain without a token | CBOE delayed quotes, `cdn.cboe.com/api/global/delayed_quotes/options/{SYMBOL}.json`, about 15 minutes behind, no key; blocked by CBOE's own firewall since December 2026 | the same |
 | Volatility index histories (VIX, VIX3M, VIX9D, VXN, RVX, VXAPL, VXAZN, VXGOG) | CBOE, `cdn.cboe.com/api/global/us_indices/daily_prices/{INDEX}_History.csv` | the IV percentile from day one; the thermometer's VIX percentiles |
 | Name, ETF or fund flag | FMP `profile` (optional) | stock / ETF classification |
 | Earnings dates | FMP `earnings` (stocks only) | earnings module, event expiries, "crosses earnings" fields |
@@ -38,6 +39,9 @@ in `meta.config_snapshot`.
 
 - Massive (formerly Polygon.io) is optional: without `MASSIVE_API_KEY` nothing is asked and every block it feeds
   says "Massive not configured" (section 1.7).
+- One run uses one chain source: MarketData.app when `MARKETDATA_TOKEN` is set, else CBOE. It never switches by
+  itself, because the two differ in the age of their quotes. `data_source` names the source; everything after
+  the client is the same code for both.
 - CBOE answers every request with a 307 redirect to `cdn-api.cboe.com`; both hosts must be reachable.
 - Symbols are case-sensitive at CBOE; indices use an underscore (`_SPX`), share classes a dot (`BRK.B`).
   `scripts/symbols.py` normalizes `$SPX`, `^SPX`, `brk b`, `BRK/B` and similar spellings. A symbol CBOE
@@ -48,7 +52,7 @@ in `meta.config_snapshot`.
 - Index daily bars on FMP: SPX and XSP use `^GSPC` (XSP × 0.1), RUT `^RUT`. NDX has no FMP bars on the
   current plan: QQQ's daily log returns stand in for realized volatility, and QQQ closes rescaled to NDX
   (close × NDX spot / last QQQ close) draw the price cone (note "HV from QQQ as a proxy for NDX").
-- **Not used from the CBOE feed** because they are unreliable after the close: the underlying's
+- **Not used from CBOE's feed** because they are unreliable after the close: the underlying's
   `prev_day_close` (rewritten to the day's close by later regenerations), `price_change_percent`, and an
   `iv30_change` of 0.0 (treated as missing).
 - VIX options settle to VIX futures, so the ticker view refuses VIX (and VIXW); DJX is not supported.
@@ -58,8 +62,8 @@ in `meta.config_snapshot`.
 - **Parsing.** OCC symbols are split with `^(root)(YYMMDD)(C|P)(strike × 1000, 8 digits)$`. Numbers are
   coerced; `open_interest` and `volume` become integers.
 - **Valid quote:** `bid > 0`, `ask > 0` and `ask ≥ bid`; then `mid = (bid + ask) / 2`, otherwise the mid
-  is missing. **Valid IV:** `IV_MIN` < iv < `IV_MAX` (0.01 to 5.0). CBOE writes iv = 0 for "no IV"; that is
-  not counted as an outlier.
+  is missing. **Valid IV:** `IV_MIN` < iv < `IV_MAX` (0.01 to 5.0). CBOE writes iv = 0 for "no IV",
+  MarketData.app leaves it empty; neither is counted as an outlier.
 - **Standard roots** (`STANDARD_ROOTS`): SPX → SPXW, SPX; NDX → NDXP, NDX; RUT → RUTW, RUT; XSP → XSP;
   VIX → VIX, VIXW; any other symbol → the symbol without "." and "_" (BRK.B → BRKB). Other roots (for
   example the binary-like `B1SPY`) are dropped and counted in `snapshot.chain.excluded_roots`.
@@ -86,6 +90,10 @@ in `meta.config_snapshot`.
 
 ### 1.4 Sessions
 
+A MarketData.app chain is always a finished session: `feed_time`, the data time and the last trade are the
+session's close (16:00, or 13:00 on an early close), so it is closed and never intraday or overnight. The rules
+below decide the same for CBOE's feed.
+
 - `feed_time` (`quote_time` in `metrics.json`) is the feed's `timestamp` (UTC) in New York time.
 - `as_of`, the trading day the data belongs to, is the date of the underlying's `last_trade_time`
   (New York time), or the feed date when that is missing. Output folders and history files carry `as_of`,
@@ -103,14 +111,17 @@ in `meta.config_snapshot`.
 - **Previous close and change:** `prev_close = price − price_change` (price = `close` after the close,
   `current_price` intraday), `change_pct = price_change / prev_close`. When the feed's `prev_day_close`
   differs from that by more than `PREV_CLOSE_ROLL_TOL` (0.005), `data_quality.prev_close_rolled` records it.
-  A missing or zero `price_change` falls back to FMP's previous close, else null.
+  A missing or zero `price_change` falls back to FMP's previous close, else null. MarketData.app gives no
+  price change, so there the previous close is always FMP's (null without FMP, and for NDX, whose FMP closes are
+  QQQ's); VIX takes it from CBOE's VIX history.
 - **Intraday data** (`session_closed` false): values change during the day; a warning says so; nothing is
   stored; IV ranks compare an intraday value with closing history (note); contracts expiring today are
   left out of the expected move, the gamma profile and the IV self-check.
 - **Stale data:** `stale.business_days_behind` counts trading days after `as_of` whose session had been
   open for 15 minutes (past 09:45 New York) at run time. One or more → `stale.is_stale` and a warning
   ("quotes are from {as_of}, {n} trading day(s) old"). Data from Friday's close is not stale until Monday
-  09:45.
+  09:45. A MarketData.app chain comes out one trading day later, so there Friday's close is not stale until
+  Tuesday 09:45, when Monday's chain is out.
 
 ### 1.5 Caching
 
@@ -124,13 +135,16 @@ in `meta.config_snapshot`.
 - Volatility index CSVs: cached until the next session's close (plus 15 minutes) once they contain the
   last closed trading day; otherwise re-fetched after 300 seconds.
 - `--refresh` skips reading the caches but still writes them. Writes are atomic.
+- MarketData.app chains: section 1.8.
 - FMP responses use `fmp_client.py`'s own session-based cache (`FMP_CACHE_DIR`, default
   `~/.cache/cboe-options-fmp`; the key is never stored).
 - Massive responses use `massive_client.py`'s own cache with one lifetime per endpoint (`MASSIVE_CACHE_DIR`,
   default `~/.cache/cboe-options-massive`; the key is never stored; section 1.7).
-- **Requests:** at least `CBOE_MIN_INTERVAL` = 1 second apart; `CBOE_TIMEOUT` = 60 seconds each; up to
-  `CBOE_ATTEMPTS` = 4 tries on 429, 5xx, a 403 without `AccessDenied` or a network error (waits 2, 4 and 8
-  seconds); after two tries with no HTTP response at all the client fails fast. FMP: at most
+- **Requests to CBOE:** at least `CBOE_MIN_INTERVAL` = 1 second apart; `CBOE_TIMEOUT` = 60 seconds each; up to
+  `CBOE_ATTEMPTS` = 4 tries on 429, 5xx, a 403 that is neither `AccessDenied` nor CBOE's block page, or a network
+  error (waits 2, 4 and 8 seconds); after two tries with no HTTP response at all the client fails fast. The block
+  page (Cloudflare, "you have been blocked") is CBOE's own refusal of its chain files: no second try, and the run's
+  other chain requests fail at once; the volatility index files are not affected. FMP: at most
   `FMP_MAX_PER_MIN` = 280 requests per minute. Massive: at most `MASSIVE_MAX_PER_MIN` = 5 in any 60 seconds,
   across processes (section 1.7).
 
@@ -145,13 +159,13 @@ in `meta.config_snapshot`.
   host, an endpoint outside the plan or the rate limit, the blocks it feeds say `available: false` with a
   reason, European index options are discounted at the fixed `DISCOUNT_RATE` (section 2.1), and the run still
   exits 0 (section 1.7).
-- `data_source` names the route: "CBOE delayed quotes (~15 min) + FMP stable API (official)", "... via
-  third-party proxy {host}", or "...; FMP not configured". With Massive configured (a key is set, whether or
-  not each piece arrived: `meta.notes`, `meta.restricted` and `meta.skipped` say what did not), " + Massive API" follows
-  the FMP part ("CBOE delayed quotes (~15 min) + FMP stable API (official) + Massive API"), or the CBOE part
-  when FMP is not configured ("CBOE delayed quotes (~15 min) + Massive API; FMP not configured").
-  `meta.connection` gives each route's base URL, whether TLS verification is on, and the call counts, never the
-  key.
+- `data_source` names the chain source and the route: "MarketData.app end-of-day chains + FMP stable API
+  (official)", or "CBOE delayed quotes (~15 min) + ..." without a token (`CHAIN_LABELS`); "... via third-party
+  proxy {host}", or "...; FMP not configured". With Massive configured (a key is set, whether or not each piece
+  arrived: `meta.notes`, `meta.restricted` and `meta.skipped` say what did not), " + Massive API" follows the FMP
+  part, or the chain source when FMP is not configured ("MarketData.app end-of-day chains + Massive API; FMP not
+  configured"). `meta.connection` gives each route's base URL, whether TLS verification is on, and the call
+  counts, never the key.
 
 ### 1.7 Massive (optional, `scripts/massive_client.py`)
 
@@ -224,6 +238,44 @@ in `meta.config_snapshot`.
   NVDA) and compares the holiday calendar with `scripts/config.py`; `get PATH key=value ...` prints the raw JSON;
   `clear-cache` deletes the cache.
 
+### 1.8 MarketData.app (`scripts/marketdata_client.py`)
+
+- **Connection:** `MARKETDATA_BASE` (https://api.marketdata.app); the free plan is enough. The token comes from
+  `MARKETDATA_TOKEN` (or `MARKETDATA`) and goes only into the `Authorization: Bearer` header: never into a URL, a
+  cache file or the output. Certificates are always verified and redirects never followed, as for Massive.
+- **Request:** one per chain and session, `/v1/options/chain/{SYMBOL}/?date={session}&expiration=all` with the
+  columns the skill reads. Indices have plain names there (`SPX`), share classes a dot (`BRK.B`).
+- **Conversion** (`to_cboe`): the answer becomes a payload in the format of CBOE's feed. Quotes, sizes, last
+  price, volume, open interest, IV (a decimal), delta, gamma, theta (per calendar day) and vega (per vol point)
+  have the same units in both. The underlying's price is its close. Not available there, and null or left out
+  here: CBOE's `iv30`, the underlying's price change, and the time of each contract's last trade.
+- **Which session:** the free plan releases a session's chain at 09:30 New York on the next trading day. A run
+  asks for the last closed session; when that one is not out yet MarketData.app answers HTTP 402 with the date
+  of the latest it gives, and the run takes that one and remembers it until the next release (`latest.json`). A date
+  that MarketData.app calls closed although `MARKET_HOLIDAYS` does not list it is stepped over
+  (`MARKETDATA_MAX_STEPS` = 5 sessions at most).
+- **Credits:** 1 per 1,000 contracts returned, rounded up; 0 for an error. The free plan gives 100 a day, renewed
+  at 09:30 New York; a request is served in full while at least one credit is left. `meta.connection.marketdata`
+  = {source, base, calls, credits} (null when the chains come from CBOE), with the credits `used` by the run and
+  `remaining`, `limit` and `reset` (the time of the next ones) as MarketData.app last reported them.
+- **Cache:** `marketdata/{SYMBOL}_{session}.json.gz` under `OA_CACHE_DIR`, the latest session of each symbol. The
+  chain of a finished session does not change, so it is never downloaded twice; `--refresh` only asks again
+  which session is the latest.
+- **Failures** end the run with the reason, because there is no analysis without a chain (in the market view and
+  the market context a missing member keeps its row with the reason). A rejected token (HTTP 401), a token used
+  from another internet address in the last 5 minutes (403), no credits left (429) and no usable answer after
+  `MARKETDATA_ATTEMPTS` = 3 tries (HTTP 502 and above, network errors; waits 2 and 4 seconds) make every later
+  request of the run fail at once with the same reason. The chains of OEX, XEO, DJX, MRUT and XND come without IV:
+  "no implied volatilities in MarketData.app's chain of OEX".
+- **Comparison with CBOE's feed** (the session of 2026-11-06; NVDA, IBM, SPY and SPX): open interest is the same
+  for every contract in both files, and bid and ask are the same for 97% to 99.9% of the contracts of NVDA, IBM and
+  SPY (CBOE's SPX file held later quotes). The 30-day IV, the expected moves, the 30/90 ratio, the put/call ratios,
+  max pain, the walls, the gamma regime and the skew labels agree; the IVs differ by about 0.1% (SPX 1%) of their
+  value and the zero-gamma level by up to 0.3%. Net GEX differed by up to 11% (NVDA), and the 25-delta skew, which
+  reads the feed's own IVs, by up to 0.8 vol points (IBM). A history that mixes both sources carries such steps.
+- **Command line:** `python scripts/marketdata_client.py check [SYMBOL]` tests the token and downloads one chain
+  (default AAPL, which costs no credits); `clear-cache` deletes the cached chains.
+
 ---
 
 ## 2. Forward and ATM implied volatility (`scripts/surface.py`)
@@ -239,7 +291,8 @@ Per expiry, on the surface contracts:
    (K_hi − K_lo) / F ≤ `ATM_MAX_BRACKET` (0.10). Otherwise the expiry is dropped from the expected move, the
    term structure and the skew, and listed in `term_structure.dropped_expiries` (newly listed expiries with
    strikes on one side only would otherwise create false kinks and negative forward variance).
-3. **CBOE's ATM IV** `atm_iv_cboe`: the call/put average IV at K_lo and K_hi, interpolated linearly at F.
+3. **The feed's ATM IV** `atm_iv_cboe` (named after the first source): the call/put average of the source's own IVs
+   at K_lo and K_hi, interpolated linearly at F.
 4. **ATM straddle:** K_atm = whichever of K_lo, K_hi is closer to F (ties: the lower). `straddle = C_mid +
    P_mid`, `straddle_pct = straddle / spot`.
 5. **ATM IV** `atm_iv` (used everywhere downstream): solve D · [B76_call(F, K_atm, σ, T) + B76_put(F, K_atm,
@@ -250,7 +303,7 @@ Per expiry, on the surface contracts:
    above the σ = 10 price has no solution: then `atm_iv = atm_iv_cboe` and `atm_iv_source = "cboe_fallback"`.
    - Why: CBOE's own short-dated SPX IVs do not match its quotes (a 1-day SPX straddle backs out about 0.92
      × CBOE's IV), so the straddle price, not the reported IV, sets the ATM level.
-6. **Wings:** the 25-delta put and call IVs (`put25_iv`, `call25_iv`) are CBOE's per-contract IVs, averaged
+6. **Wings:** the 25-delta put and call IVs (`put25_iv`, `call25_iv`) are the feed's per-contract IVs, averaged
    per delta value and interpolated linearly at Δ −0.25 (puts with −0.50 < Δ < −0.02) and +0.25 (calls with
    0.02 < Δ < 0.50); null when −0.25 / +0.25 is outside the sample.
 
@@ -339,7 +392,7 @@ Per expiry, on the surface contracts:
 ## 5. Skew (`skew`)
 
 - Per expiry (dte ≥ 1, bracket passed): `rr25 = put25_iv − call25_iv` and `bf25 = (put25_iv + call25_iv) /
-  2 − atm_iv_cboe` (wings and centre from the same CBOE source).
+  2 − atm_iv_cboe` (wings and centre from the same feed).
 - **Sign:** positive `rr25` means puts are priced at a higher IV than calls. This is the opposite sign of
   the usual call-minus-put risk reversal.
 - **30-day values:** `rr25_30d` and `bf25_30d` are interpolated linearly in T across expiries with dte ≥
@@ -355,9 +408,9 @@ Per expiry, on the surface contracts:
 
 ### 6.1 The implied series
 `cm_iv_30d` (section 4) is the implied series for every comparison: IV versus realized, the KPI, IV Rank
-and the thermometer. CBOE's own `iv30` (`iv30_cboe`) is shown as a check; a difference above
-`IV30_CHECK_TOL` (1 vol point) adds a warning. For stocks it usually comes from the earnings event or from
-CBOE's own weighting.
+and the thermometer. CBOE's own `iv30` (`iv30_cboe`; null with MarketData.app, which has no such figure) is
+shown as a check; a difference above `IV30_CHECK_TOL` (1 vol point) adds a warning. For stocks it usually
+comes from the earnings event or from CBOE's own weighting.
 
 ### 6.2 Volatility index percentile (`iv_index`)
 For symbols in `VOL_INDEX` (SPX, SPY, XSP → VIX; NDX, QQQ → VXN; RUT, IWM → RVX; AAPL → VXAPL; AMZN →
@@ -455,7 +508,7 @@ the close. The last `EARNINGS_REACTIONS_MAX` (12) reports; `small_sample` below 
   decreases, and `net_change`. A base older than `OI_BASE_MAX_GAP_DAYS` (4 calendar days) adds a note.
   Open interest lags one trading day: the difference between the snapshots of T and T−1 is the change
   during trading day T−1.
-- Open interest in the CBOE feed is the previous trading day's close (OCC updates it once each morning).
+- Open interest in both feeds is the previous trading day's close (OCC updates it once each morning).
 
 ### 8.1 Short interest and short sale volume (`positioning.short`, Massive)
 
@@ -487,10 +540,10 @@ Massive serves them; rows dated after `as_of` are ignored, and each date counts 
 
 ## 9. Dealer gamma (`gamma`, every standard root)
 
-- Contracts with OI > 0, a valid IV and a CBOE gamma. Dollar gamma per 1% move: gamma × OI × 100 × S² ×
+- Contracts with OI > 0, a valid IV and a gamma in the feed. Dollar gamma per 1% move: gamma × OI × 100 × S² ×
   0.01, with calls + and puts −: **this assumes customers sell calls and buy puts (dealers long calls,
   short puts).**
-- `net_gex_1pct`: the sum at spot with CBOE's gamma.
+- `net_gex_1pct`: the sum at spot with the feed's gamma.
 - **Profile:** on a grid P = S × (1 + g), g from −15% to +15% (`GEX_GRID_PCT`, `GEX_GRID_POINTS` = 601),
   Σ sign × BS_gamma(P) × OI × 100 × P² × 0.01, with Black-Scholes at r = q = 0 and each contract's own IV
   and T held fixed (sticky strike). Intraday, contracts expiring today are left out of the profile.
@@ -555,8 +608,8 @@ probabilities on each expiry's forward; per-contract dollars on a hypothetical $
 
 Live standard-root contracts with volume ≥ `UA_MIN_VOLUME` (500) and OI = 0 or volume / OI ≥ `UA_VOL_OI`
 (2). `premium = volume × price × 100`, price = the mid, else the last trade price when it is positive and
-from `as_of`. The top `UA_TOP` (10) by premium. Volume does not show buyer or seller, or opening or
-closing: the direction is unknown.
+from `as_of` (MarketData.app gives no trade time; there the day's volume shows that it is). The top `UA_TOP`
+(10) by premium. Volume does not show buyer or seller, or opening or closing: the direction is unknown.
 
 ---
 
@@ -600,7 +653,7 @@ $OA_DATA_DIR/                       default ~/options-data
 └── logs/snapshot.log
 ```
 
-- CBOE keeps no history, so IV Rank, the history percentiles and OI changes need this store.
+- A run downloads only the latest session, so IV Rank, the history percentiles and OI changes need this store.
 - **Write rules:** files are named after `as_of`, the trading day the data belongs to; an existing file is
   skipped (`--force` overwrites); writes are atomic. Only closed sessions are stored; overnight versions
   never (not even with `--force`); intraday data only with `snapshot.py --force`.
@@ -618,8 +671,9 @@ $OA_DATA_DIR/                       default ~/options-data
   earlier (days when both the NYSE and the Federal Reserve Board are open, section 2.1), when Massive is
   configured, else at `DISCOUNT_RATE`.
 - VIX (futures-settled) is stored as a chain only, without a summary row.
-- **Schedule:** once per trading day between 16:30 and 20:00 New York (SPX, XSP and VIX options trade
-  overnight from 20:15). A missed day cannot be recovered. A cloud or sandbox session keeps no history.
+- **Schedule:** once per trading day; with MarketData.app any time from 09:45 New York (the chains of the session
+  before are out), with CBOE's feed between 16:30 and 20:00 (SPX, XSP and VIX options trade overnight from 20:15).
+  Only the latest session is saved, so a missed day stays missing. A cloud or sandbox session keeps no history.
 
 ---
 
@@ -629,15 +683,15 @@ $OA_DATA_DIR/                       default ~/options-data
 |---|---|---|
 | Quote coverage | `valid_quote_share`, `valid_iv_share`, `missing_quote_share`, `crossed_quotes`, `iv_outliers` | reported |
 | ATM IV self-check `iv_price_check` | max \|atm_iv / atm_iv_cboe − 1\| over expiries with 1 ≤ dte ≤ `IV_PRICE_CHECK_DTE` (30); flagged above `IV_PRICE_CHECK_TOL` (3%). An expiry settling today (intraday, hours left) is left out, as in the expected move | warning |
-| Gamma self-check `gamma_check` | on contracts with CBOE gamma > 0: Pearson correlation of CBOE's gamma with Black-Scholes gamma recomputed at spot (r = q = 0); `median_ratio` = median(BS / CBOE); ok when corr ≥ 0.95 | warning when not ok |
-| iv30 check | \|iv30_cboe − cm_iv_30d\| > 1 vol point | warning |
+| Gamma self-check `gamma_check` | on contracts with a positive gamma in the feed: Pearson correlation of that gamma with Black-Scholes gamma recomputed at spot (r = q = 0); `median_ratio` = median(BS / feed); ok when corr ≥ 0.95 | warning when not ok |
+| iv30 check (CBOE's feed) | \|iv30_cboe − cm_iv_30d\| > 1 vol point | warning |
 | Forward variance | negative forward variances counted | reported |
 | Dropped expiries | no forward or no bracketing strikes | listed |
 | Previous close | the feed's `prev_day_close` rewritten after the close | `prev_close_rolled` |
 | Stale, intraday, overnight, no live quotes | section 1.4 | warning |
 | Exchange calendar `calendar_check` (Massive, both modes) | the exchange's holidays and early closes against `MARKET_HOLIDAYS` and `EARLY_CLOSES` | warning on any difference |
 
-The gamma check shows that CBOE's gamma is consistent with CBOE's IV; it does not prove the IV matches the
+The gamma check shows that the feed's gamma is consistent with its IV; it does not prove the IV matches the
 quotes, which is why the ATM IV comes from the straddle.
 
 **Calendar check** (`data_quality.calendar_check`): Massive's `/v1/marketstatus/upcoming` lists the coming
@@ -662,7 +716,7 @@ the block is unavailable with the reason. `python scripts/massive_client.py chec
 | Forward | median of K + C − P near the money (zero rates, no dividend model) | needs no rate or dividend inputs; accurate near the money; approximate for American options |
 | ATM IV | Black-76 inversion of the ATM straddle; European roots discounted with the Treasury curve of two business days earlier (Massive) or at 4%, American roots undiscounted | matches the traded prices, unlike CBOE's short-dated SPX IVs; early exercise is ignored |
 | Discount curve | Treasury par yields (bond-equivalent) as continuous rates 2 ln(1 + y/2), linear in T, flat beyond 1 month and 30 years; the curve of two business days before the data date (NYSE and Federal Reserve both open) | a recent risk-free curve, the same in every run of that day; a rate error Δr moves a European ATM IV by a factor of about e^(Δr · T) |
-| Wings and BF25 | CBOE's per-contract IVs, interpolated in delta | CBOE's model for American options and dividends is not published |
+| Wings and BF25 | the feed's per-contract IVs, interpolated in delta | each source has its own model for American options and dividends, not checked here |
 | Constant-maturity IV | linear in total variance, calendar time; flat beyond the listed range | standard; weekends and holidays count as calendar days |
 | Dealer gamma | sign convention (customers sell calls, buy puts); sticky-strike profile; r = q = 0 | the feed shows no customer or dealer side |
 | Earnings reactions | two-day close-to-close move around the FMP date | no before/after-the-open flag |
@@ -714,26 +768,27 @@ the block is unavailable with the reason. `python scripts/massive_client.py chec
 - **Text:** `notes`, `warnings` and `reason` are English. Fixed sentences also carry ids in the parallel
   lists `note_ids` / `warning_ids` (and `reason_id`) for the UI. News titles, publishers and reasons are
   third-party text in the provider's words (section 13).
-- **`meta`:** network calls and cache hits (CBOE + FMP + Massive), restricted endpoints, errors, skipped
-  members and data pieces, `modules_unavailable` (every unavailable block with its reason), notes, the
-  connection (never the key), timings, versions, `config_snapshot` and the disclaimer.
+- **`meta`:** network calls and cache hits (MarketData.app, CBOE, FMP and Massive together), restricted
+  endpoints, errors, skipped members and data pieces, `modules_unavailable` (every unavailable block with its
+  reason), notes, the connection (never the key), timings, versions, `config_snapshot` and the disclaimer.
 
 **Limitations.**
-1. About 15 minutes delayed, and only the current snapshot: history exists only where snapshots were
-   saved.
+1. The close of the last finished session, released the next trading day (MarketData.app), or about 15 minutes
+   delayed (CBOE's feed), and only the latest snapshot: history exists only where snapshots were saved.
 2. Open interest is the previous trading day's; today's change shows tomorrow.
 3. Volume does not tell buyer from seller or opening from closing.
 4. GEX rests on an assumption about who holds which side.
-5. Per-contract IVs and Greeks are CBOE's model values; its treatment of American exercise and dividends is
-   not published.
+5. Per-contract IVs and Greeks are model values of the chain source, with its own treatment of American exercise
+   and dividends.
 6. Option-implied probabilities are risk-neutral: they include a risk premium and are not forecasts.
 7. Earnings dates come from FMP without confirmation or timing; the event expiries and every "crosses
    earnings" field depend on them.
 8. Stock and ETF options are American-style and can be assigned early (above all in-the-money calls before
    an ex-dividend date and deep in-the-money puts); index options are European-style and cash-settled.
 9. Spreads are wider after the close; table prices are not executable quotes.
-10. The CBOE endpoint is unofficial: its address and format can change (the 2026-11 redirect is an
-    example). Keep the request rate low; no commercial use or resale.
+10. CBOE's chain files were never an official service: CBOE changed their address in November 2026 and has blocked
+    them since December 2026. MarketData.app is a documented API for personal, non-professional use: its plan
+    limits can change, and the downloaded data may not be shared or resold.
 11. Short interest is reported twice a month and published about a week after the settlement date; short
     sale volume covers only trades reported to FINRA's facilities and includes market makers' hedges.
 12. Headlines and sentiment labels are the news provider's; this skill neither verifies nor uses them.

@@ -38,6 +38,17 @@ def test_stale_counts_sessions_open_for_15_minutes():
     assert CH.stale_info(date(2026, 11, 25), datetime(2026, 11, 27, 10, 0, tzinfo=CH.NY))["business_days_behind"] == 1
 
 
+def test_end_of_day_chains_are_stale_one_trading_day_later():
+    def behind(*now, as_of=date(2026, 11, 5)):
+        return CH.stale_info(as_of, datetime(*now, tzinfo=CH.NY), "marketdata")["business_days_behind"]
+
+    assert behind(2026, 11, 6, 17, 0) == 0                            # Friday's chain comes out on Monday at 09:30
+    assert (behind(2026, 11, 9, 9, 44), behind(2026, 11, 9, 9, 45)) == (0, 1)
+    assert behind(2026, 11, 11, 12, 0) == 3                           # Friday, Monday and Tuesday are out
+    assert behind(2026, 11, 26, 12, 0, as_of=date(2026, 11, 24)) == 0      # Wednesday's: Thanksgiving is no release day
+    assert behind(2026, 11, 27, 9, 45, as_of=date(2026, 11, 24)) == 1
+
+
 # ---------------------------------------------------------------------------- session
 def test_closed_session_uses_the_close():
     s = CH.session_info(payload(), {"ACME"})

@@ -13,7 +13,7 @@ import pytest
 import chain as CH
 import config as C
 import synth
-from cboe_client import CboeClient, CboeError, CboeUnreachable, NotFound
+from cboe_client import CboeBlocked, CboeClient, CboeError, CboeUnreachable, NotFound
 from fakes import ACCESS_DENIED, FakeTransport, gz
 
 AFTER_CLOSE = datetime(2026, 11, 5, 17, 30, tzinfo=CH.NY)
@@ -162,6 +162,26 @@ def test_access_denied_is_not_retried(tmp_path):
     with pytest.raises(NotFound):
         client(tmp_path, t).get_chain("ZZZZQ")
     assert len(t.calls) == 1
+
+
+def test_a_block_page_stops_the_chains_but_not_the_index_histories(tmp_path):
+    page = b"<!DOCTYPE html><title>Attention Required! | Cloudflare</title><h1>Sorry, you have been blocked</h1>"
+    csv = b"DATE,OPEN,HIGH,LOW,CLOSE\n11/05/2026,1,1,1,18.5\n"
+    t = FakeTransport({"/options/": [{"status": 403, "body": gz(page), "headers": {"Content-Encoding": "gzip"}}],
+                       "VIX_History.csv": [{"status": 200, "body": csv}]})
+    c = client(tmp_path, t)
+    for symbol in ("SPY", "_SPX"):                                # the second one without a request
+        with pytest.raises(CboeBlocked, match=r"refuses SPY\.json \(HTTP 403.*: set MARKETDATA_TOKEN to take the chains"):
+            c.get_chain(symbol)
+    assert len(t.calls) == 1
+    assert c.get_index_history("VIX")[-1]["close"] == 18.5
+
+
+def test_any_other_403_is_retried(tmp_path):
+    t = FakeTransport({"SPY.json": [{"status": 403, "body": b"proxy says no"}]})
+    with pytest.raises(CboeUnreachable, match="blocked by a firewall or proxy") as e:
+        client(tmp_path, t).get_chain("SPY")
+    assert len(t.calls) == C.CBOE_ATTEMPTS and not isinstance(e.value, CboeBlocked)
 
 
 def test_304_without_a_cache_is_an_error(tmp_path):

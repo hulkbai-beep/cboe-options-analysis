@@ -1,17 +1,19 @@
 """
 Data loading for one analysis (plan 3.4 step 2).
 
+make_chain() -> the client of the option chains: MarketData.app when its token is set, else CBOE.
+
 load_all(text, cboe, fmp, now=None, market_context=True, ms=None) -> dict with the symbol info (symbols.normalize,
-with the "_" fallback for an index that is not in config.INDEX_SYMBOLS), the CBOE payload and its session, and the
+with the "_" fallback for an index that is not in config.INDEX_SYMBOLS), the chain payload and its session, and the
 optional pieces: FMP profile, earnings, dividends and daily closes, the CBOE volatility-index history, the _SPX /
 _VIX chains and VIX history for the market context, and from Massive the Treasury curve that discounts European
 index options, short interest, short sale volume, free float, news, dividends when FMP gives no answer, and the
-exchange holiday calendar.
+exchange holiday calendar. `cboe` is either chain client.
 
 FMP and Massive are optional: every request goes through FmpState.get() or MassiveState.results(), which turn a
 missing key, a rejected key, an unreachable host, a plan restriction or (Massive) the rate limit into a reason
-string (and meta.restricted / meta.notes), never into an exception. CBOE errors on the main chain propagate
-(NotFound, CboeUnreachable, CboeError). Massive requests go in order of importance (the discount curve first, the
+string (and meta.restricted / meta.notes), never into an exception. Errors on the main chain propagate
+(chain.SymbolNotFound, chain.ChainError). Massive requests go in order of importance (the discount curve first, the
 holiday calendar last and only when a request slot is free at once), because the free plan allows 5 a minute.
 """
 from __future__ import annotations
@@ -26,9 +28,10 @@ import pandas as pd
 import config as C
 import chain as CH
 import fmp_client
+import marketdata_client as MD
 import massive_client as MC
 import surface as SF
-from cboe_client import CboeError, NotFound
+from cboe_client import CboeClient, CboeError, NotFound
 from symbols import kind_from_profile, normalize
 
 FULL = "historical-price-eod/full"
@@ -36,6 +39,13 @@ FMP_NOT_CONFIGURED = "FMP not configured"
 MASSIVE_NOT_CONFIGURED = "Massive not configured"
 STOCK_DATA_ONLY = "applies to stocks and ETFs"
 RATES_NOT_NEEDED = "not needed: no European-style options in this run"
+
+
+def make_chain(refresh: bool = False, min_interval: float = C.CBOE_MIN_INTERVAL):
+    """The client of the option chains: MarketData.app when its token is set, else CBOE. A run never switches from one
+    to the other by itself: the two differ in the age of their quotes."""
+    client = MD.MarketDataClient if MD.token_from_env() else CboeClient
+    return client(refresh=refresh, min_interval=min_interval)
 
 
 def make_fmp(refresh: bool = False):
@@ -333,10 +343,11 @@ def load_bars(fs: FmpState, symbol: str, as_of: date, scale: float = 1.0):
 
 def get_chain_with_fallback(cboe, sym: dict) -> tuple[dict, dict]:
     """(payload, sym): the chain of sym["cboe"]; a plain-letter symbol that CBOE does not know is retried as an
-    index ("_" + key) and sym is rewritten (kind index, kind_source cboe_fallback, no FMP symbol)."""
+    index ("_" + key) and sym is rewritten (kind index, kind_source cboe_fallback, no FMP symbol). MarketData.app
+    has one name per symbol, so there is nothing to retry."""
     try:
         return cboe.get_chain(sym["cboe"]), sym
-    except NotFound:
+    except NotFound:                                       # CBOE's
         key = sym["key"]
         if sym["kind_source"] == "index_table" or sym["cboe"].startswith("_") or not key.isalpha():
             raise
@@ -353,9 +364,9 @@ def chain_or_reason(cboe, symbol: str):
     """(payload, None) or (None, reason) for an optional chain."""
     try:
         return cboe.get_chain(symbol), None
-    except NotFound as e:
+    except CH.SymbolNotFound as e:
         return None, f"not found: {e}"
-    except CboeError as e:
+    except CH.ChainError as e:
         return None, str(e)
 
 

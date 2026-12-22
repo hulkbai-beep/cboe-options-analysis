@@ -33,7 +33,7 @@ SETTINGS = ("MASSIVE_MAX_PER_MIN", "MASSIVE_MAX_WAIT", "MASSIVE_TIMEOUT", "MASSI
 
 @pytest.fixture(autouse=True)
 def massive_settings(monkeypatch):
-    """No MASSIVE_* setting of this machine applies (conftest.no_massive_key already removed the key)."""
+    """No MASSIVE_* setting of this machine applies (conftest.no_keys already removed the key)."""
     for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
 

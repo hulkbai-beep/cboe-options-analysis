@@ -2,7 +2,7 @@
 """
 Daily snapshot of option chains into the history store (plan 3.5): the whole chain of each symbol as parquet (the
 prototype's schema) plus one summary row per trading day, so IV Rank, the skew percentile and open-interest
-changes can build up. CBOE keeps no history: a trading day that is not saved cannot be filled in later.
+changes can build up. Only the latest session is saved: a trading day without a run stays missing.
 
   python scripts/snapshot.py [TICKER ...] [-f FILE] [--data-dir DIR] [--force] [--raw] [--sleep SECONDS]
   python scripts/snapshot.py --rebuild-summary [TICKER ...] [--data-dir DIR]
@@ -16,8 +16,10 @@ changes can build up. CBOE keeps no history: a trading day that is not saved can
   --sleep SECONDS    at least this long between two CBOE requests (default 1)
   --rebuild-summary  rebuild summary/<key>.parquet from the stored chains (every key, or the ones given)
 
-Run it once per trading day between 16:30 and 20:00 New York time: SPX, XSP and VIX options trade overnight from
-20:15, and an overnight version is never stored. Files are named after the trading day the data belongs to, so
+Run it once per trading day. With MARKETDATA_TOKEN set: any time from 09:45 New York on, when the closing chains of
+the session before are out. The analyses of the same day then read these chains from the cache and cost no more
+credits. With CBOE's feed: between 16:30 and 20:00 New York, because SPX, XSP and VIX options trade overnight from
+20:15 and an overnight version is never stored. Files are named after the trading day the data belongs to, so
 extra runs (weekends, holidays, retries) skip what is already saved. VIX is stored as a chain only (its options
 settle to VIX futures). With FMP_API_KEY set, the FMP profile decides stock or ETF and the next earnings date
 gives the ex-event 30-day IV of stocks; without it that column stays empty. With MASSIVE_API_KEY set, European
@@ -40,7 +42,6 @@ import chain as CH
 import fetch
 import history as H
 import modules as M
-from cboe_client import CboeClient, CboeError, NotFound
 from symbols import kind_from_profile, normalize
 
 log = logging.getLogger("oa.snapshot")
@@ -117,7 +118,7 @@ def _feed_label(session: dict) -> str:
 # ---------------------------------------------------------------------------- one symbol
 def snapshot_one(cboe, facts: SymbolFacts, text: str, root: Path, force: bool = False,
                  keep_raw: bool = False) -> tuple[int, str]:
-    """Store one symbol's chain and summary row. Returns (log level, message); raises on a CBOE or symbol error."""
+    """Store one symbol's chain and summary row. Returns (log level, message); raises on a chain or symbol error."""
     sym = normalize(text, allow_futures_settled=True)
     cboe.keep_raw = keep_raw
     try:
@@ -247,8 +248,9 @@ def _setup_logging(root: Path) -> list[logging.Handler]:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="snapshot.py",
-                                 description="Save end-of-day US option chains from CBOE's free delayed feed into "
-                                             "the history store.")
+                                 description="Save end-of-day US option chains (MarketData.app with "
+                                             "MARKETDATA_TOKEN set, else CBOE's delayed feed) into the history "
+                                             "store.")
     ap.add_argument("tickers", nargs="*", metavar="TICKER",
                     help="e.g. SPY QQQ SPX VIX BRK.B (default: <data-dir>/tickers.txt)")
     ap.add_argument("-f", "--tickers-file", type=Path, help="one or more symbols per line, # starts a comment")
@@ -297,22 +299,30 @@ def main(argv=None, cboe=None, fmp=None, massive=None) -> int:
             tickers = _ticker_list(args, root)
             if not tickers:
                 ap.error("no tickers given (and the tickers file is empty)")
-            client = cboe if cboe is not None else CboeClient(refresh=True, min_interval=args.sleep)
+            try:
+                client = cboe if cboe is not None else fetch.make_chain(refresh=True, min_interval=args.sleep)
+            except CH.ChainError as e:                    # a token that cannot be sent
+                log.error("%s: %s", e.source, e)
+                return 1
             log.info("snapshot of %d symbols into %s", len(tickers), root)
             failed = []
             for t in tickers:
                 try:
                     level, msg = snapshot_one(client, facts, t, root, args.force, args.raw)
                     log.log(level, msg)
-                except NotFound:
-                    log.error("%s: no option chain on CBOE (check the symbol)", t)
+                except CH.SymbolNotFound as e:
+                    log.error("%s: no option chain on %s (check the symbol)", t, e.source)
                     failed.append(t)
-                except CboeError as e:
+                except CH.ChainError as e:
                     log.error("%s: %s", t, e)
                     failed.append(t)
                 except Exception as e:  # keep going with the other symbols
                     log.error("%s: %s: %s", t, type(e).__name__, e)
                     failed.append(t)
+            credits = getattr(client, "credits", None)
+            if credits:
+                left = "" if credits["remaining"] is None else f", {credits['remaining']:,} left today"
+                log.info("MarketData.app: %d credits used%s", credits["used"], left)
             for note in fs.notes:
                 log.warning("FMP: %s", note)
         for note in ms.notes:

@@ -12,7 +12,7 @@ from datetime import date, time as dtime
 
 # ---------------------------------------------------------------------------- identity and output
 SKILL_NAME = "cboe-options-analysis"
-USER_AGENT = "cboe-options-analysis-skill/1.0"   # sent to CBOE and FMP
+USER_AGENT = "cboe-options-analysis-skill/1.0"   # sent to every data source
 DISCLAIMER = "This is options-market analysis for information only, not investment advice."
 OUTPUT_DIR = "oa-output"          # ./oa-output/<KEY>_<as_of>/ (or ~/oa-output/... from inside the skill folder)
 METRICS_SIG_DIGITS = 6            # metrics.json floats are rounded to this many significant digits
@@ -22,10 +22,28 @@ CHART_VALUE_SIG_DIGITS = 6        # significant digits kept for other chart floa
 # ---------------------------------------------------------------------------- folders (environment overrides)
 DATA_DIR_ENV = "OA_DATA_DIR"              # history store (chains/, summary/, raw/, logs/, tickers.txt)
 DATA_DIR_DEFAULT = "options-data"         # ~/options-data
-CACHE_DIR_ENV = "OA_CACHE_DIR"            # CBOE response cache
+CACHE_DIR_ENV = "OA_CACHE_DIR"            # CBOE and MarketData.app response cache
 CACHE_DIR_DEFAULT = (".cache", "cboe-options")   # ~/.cache/cboe-options
 TEST_DATA_ENV = "OA_TEST_DATA"            # real fixtures for the offline tests (outside the skill folder)
 CACHE_SUBDIR = "cboe-options-fmp"         # FMP cache: ~/.cache/<this> unless FMP_CACHE_DIR is set (fmp_client.py)
+
+# ---------------------------------------------------------------------------- option-chain sources
+# MarketData.app when its token is set, else CBOE (fetch.make_chain); a payload's "source" becomes session["source"]
+CHAIN_LABELS = {"cboe": "CBOE delayed quotes (~15 min)", "marketdata": "MarketData.app end-of-day chains"}
+DELAY_NOTES = {
+    "cboe": CHAIN_LABELS["cboe"],
+    "marketdata": ("MarketData.app end-of-day chains: the quotes of the session's close, released at 09:30 New York on "
+                   "the next trading day"),
+}
+
+# ---------------------------------------------------------------------------- MarketData.app client (seconds)
+MARKETDATA_BASE = "https://api.marketdata.app"
+MARKETDATA_TOKEN_ENV = ("MARKETDATA_TOKEN", "MARKETDATA")    # the first one that is set
+MARKETDATA_CACHE_SUBDIR = "marketdata"    # inside the CBOE cache folder
+MARKETDATA_TIMEOUT = 60           # per request
+MARKETDATA_ATTEMPTS = 3           # tries per request on HTTP 502 and above or no response
+MARKETDATA_BACKOFF = (2, 4)       # waits between those tries
+MARKETDATA_MAX_STEPS = 5          # sessions tried for one chain, from the latest closed one backwards
 
 # ---------------------------------------------------------------------------- CBOE client (seconds)
 CBOE_CHAIN_URL = "https://cdn.cboe.com/api/global/delayed_quotes/options/{symbol}.json"
@@ -157,7 +175,6 @@ UA_MIN_VOLUME = 500               # unusual activity: volume >= 500 ...
 UA_VOL_OI = 2.0                   # ... and OI == 0 or volume / OI >= 2
 UA_TOP = 10
 FLOW_DIRECTION_NOTE = "volume does not show buyer or seller, or opening or closing: direction unknown"
-DELAY_NOTE = "CBOE delayed quotes (~15 min)"
 OI_NOTE = "open interest is as of the previous trading day's close"
 
 # ---------------------------------------------------------------------------- earnings and volatility (5.5, 5.6)
@@ -297,8 +314,8 @@ NOTES = {
 WARNINGS = {
     "overnight_quotes": "option quotes are from the overnight (GTH) session; the underlying price is still the {} close",
     "stale_quotes": "quotes are from {}, {} trading day(s) old",
-    "iv_price_check": "ATM IV backed out of straddle prices differs from CBOE's IV by more than {} on {} expiries",
-    "gamma_check": "CBOE gamma and recomputed Black-Scholes gamma disagree (correlation {})",
+    "iv_price_check": "ATM IV backed out of straddle prices differs from the feed's IV by more than {} on {} expiries",
+    "gamma_check": "the feed's gamma and recomputed Black-Scholes gamma disagree (correlation {})",
     "iv30_check": "CBOE iv30 {} differs from the 30-day constant-maturity IV {} by more than 1 vol point",
     "intraday_quotes": "intraday data: the session has not closed; values will change",
     "no_live_quotes": "no live two-sided quotes in the chain",

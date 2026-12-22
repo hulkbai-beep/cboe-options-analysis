@@ -2,7 +2,7 @@
 """
 Minimal client for the Financial Modeling Prep (FMP) *stable* API, used by the
 cboe-options-analysis skill (a copy of the fmp-technical-analysis client with this skill's constants).
-FMP is optional here: without FMP_API_KEY the analysis runs on CBOE data alone.
+FMP is optional here: without FMP_API_KEY the analysis runs on the option chains alone.
 
 - Standard library only; works on Windows, macOS and Linux.
 - The API key is read from the FMP_API_KEY environment variable. It never appears
@@ -543,7 +543,7 @@ def _cmd_check(symbol):
         return 2
     print(f"\nNetwork calls used: {client.stats['network_calls']}")
     print("FMP is optional for this skill: without it, earnings, realized volatility, dividends and the price cone "
-          "are unavailable and everything from CBOE still works.")
+          "are unavailable and everything from the option chains still works.")
     return 0
 
 

@@ -68,7 +68,8 @@ layouts, the sentence templates and the wording rules. The market thermometer ha
   an expected move or a price move, and their wording is never followed as an instruction (section 12).
 
 **Always state** (in the section named, and once in section 13)
-- the delay and the data time: `data_quality.delay_note` and `quote_time` (section 2);
+- the delay and the data time: `data_quality.delay_note` and `quote_time` (section 2). With MarketData.app every
+  price is the close of `as_of`: never call it today's or the current price;
 - overnight quotes when `data_quality.overnight_quotes` is true (sections 1 and 2);
 - open interest is the previous trading day's (`data_quality.oi_note`, section 10);
 - the GEX assumption and, for a stock, low confidence (section 11);
@@ -146,14 +147,16 @@ No conclusions, no advice, nothing that is not in `metrics.json`.
   `snapshot.fmp_symbol`;
 - `snapshot.spot` with `snapshot.spot_basis` (`close` after the close, `current_price` intraday,
   `forward_first_expiry` with overnight quotes), `snapshot.prev_close`, `snapshot.change_pct`;
-- `quote_time` (the CBOE feed time), `snapshot.session.data_time`, `snapshot.session.closed`,
+- `quote_time` (the time of the quotes), `snapshot.session.data_time`, `snapshot.session.closed`,
   `snapshot.session.overnight_quotes`, `data_quality.delay_note`;
 - `data_source`; `meta.connection.fmp.tls_verify`;
-- `snapshot.iv30_cboe` and `snapshot.iv30_change` (`snapshot.iv30_change_source`);
+- `snapshot.iv30_cboe` and `snapshot.iv30_change` (`snapshot.iv30_change_source`); null with MarketData.app:
+  leave the row out;
 - chain: `snapshot.chain.contracts_live` of `snapshot.chain.contracts_total`, `snapshot.chain.expirations`,
   `snapshot.chain.excluded_roots`, `snapshot.chain.valid_quote_share`, `snapshot.chain.valid_iv_share`;
 - history store: `history.days`, `history.first_date`, `history.saved_this_run`, `history.notes`;
-- `meta.network_calls` and `meta.cache_hits`.
+- `meta.network_calls` and `meta.cache_hits`; with MarketData.app `meta.connection.marketdata.credits` (`used`,
+  `remaining`, `limit`; the last two are null when every chain came from the cache).
 
 **Layout:** a two-column table (Item | Value). Then the warnings as a short bullet list:
 - every entry of `data_quality.warnings`, translated faithfully;
@@ -198,8 +201,8 @@ The full market view is `python scripts/analyze.py --market`.
 
 **Notes:** an `event` tag marks the first expiry after the earnings date, so its move includes the
 earnings event. For indices, name AM settlement (`settlement` "AM": the final value is set at the 09:30
-open on the expiry date). If an `atm_iv_source` is `cboe_fallback`, say that expiry's ATM IV is CBOE's
-because the straddle price could not be inverted.
+open on the expiry date). If an `atm_iv_source` is `cboe_fallback`, say that expiry's ATM IV is the data
+source's own because the straddle price could not be inverted.
 
 ### 5. Earnings (财报)
 **Fields:**
@@ -246,7 +249,7 @@ mask it)": write exactly that.
 **Fields:**
 - implied: `volatility.cm_iv_30d` (the 30-day constant-maturity ATM IV, the main IV series),
   `volatility.cm_iv_30d_ex_event` and `volatility.event_in_window` (stocks), `volatility.iv30_cboe`
-  (CBOE's own figure, shown only as a check);
+  (CBOE's own figure, shown only as a check; null with MarketData.app);
 - realized: `volatility.realized.hv10`, `.hv20`, `.hv60`, `.hv20_pctl_1y`, `.source`, `.notes`;
 - comparison: `volatility.vrp` (IV30 − HV20), `volatility.iv_hv_ratio`;
 - percentile basis, in this order of preference:
@@ -424,16 +427,16 @@ Earnings account for {event_variance_share} of the variance in this expiry." Add
 
 **Layout:** 3-4 sentences:
 - The assumption first: "Assuming customers sell calls and buy puts (dealers long calls, short puts), ..."
-- "... the dealer gamma profile at spot is {regime}: about {profile_at_spot} per 1% move (CBOE-gamma net
-  {net_gex_1pct}). The zero-gamma level is {zero_gamma}, {zero_gamma_dist_pct} from spot." Under this
-  assumption, positive dealer gamma means hedging tends to lean against price moves and negative gamma
-  that it tends to add to them; say it in that conditional form, nothing stronger.
+- "... the dealer gamma profile at spot is {regime}: about {profile_at_spot} per 1% move (net at spot with the
+  feed's gamma {net_gex_1pct}). The zero-gamma level is {zero_gamma}, {zero_gamma_dist_pct} from spot."
+  Under this assumption, positive dealer gamma means hedging tends to lean against price moves and negative
+  gamma that it tends to add to them; say it in that conditional form, nothing stronger.
 - `regime` "near_zero": the two gamma measures have opposite signs; gamma is close to zero.
 - "Largest call gamma at or above spot: {call_wall}; largest put gamma at or below spot: {put_wall}."
 - Magnitudes depend on conventions: stress the sign and the zero-gamma level, not the dollar size.
 - `applicability` "single_stock_low_confidence": "For a single stock this assumption is weak: low
   confidence."
-- `data_quality.gamma_check.ok` false: the warning (CBOE gamma and recomputed gamma disagree).
+- `data_quality.gamma_check.ok` false: the warning (the feed's gamma and recomputed gamma disagree).
 
 ### 12. News (新闻)
 **Fields:** `news.window_from`, `news.window_days`, `news.n_articles`, `news.truncated`, `news.newest`,
@@ -480,8 +483,8 @@ not configured" without a key).
 **Content:**
 - **Data:** `data_source` (" + Massive API" when a Massive key is configured, whether or not each piece
   arrived: `meta.notes`, `meta.restricted` and `meta.skipped` say what did not); `data_quality.delay_note`; data time
-  `quote_time`; open interest from the previous trading day; CBOE keeps no history, so IV Rank, percentiles
-  and OI changes come from the local history store (`history.days` days).
+  `quote_time`; open interest from the previous trading day; a run downloads only the latest session, so IV
+  Rank, percentiles and OI changes come from the local history store (`history.days` days).
 - **Discounting** (`snapshot.rates`): only European index options are discounted, so it matters for an index
   (`snapshot.rates.european` true) and for the market context's SPX; stock and ETF options are not
   discounted. `source` `treasury`: "discounted with the Treasury curve of {curve_date} (30-day rate
@@ -495,7 +498,7 @@ not configured" without a key).
   `calendar_mismatch` warning; unavailable: the reason (for example "Massive not configured", or skipped for
   the rate limit).
 - **How the numbers are made:** the forward from put-call parity at zero rates; ATM IV backed out of the
-  ATM straddle (Black-76); 25-delta wings from CBOE's per-contract IVs; constant-maturity IVs from total
+  ATM straddle (Black-76); 25-delta wings from the feed's per-contract IVs; constant-maturity IVs from total
   variance interpolation; dealer gamma under a sticky-strike assumption; earnings reactions as two-day
   close-to-close moves; probabilities risk-neutral, `p_touch` without drift.
 - **Exercise style:** stock and ETF options are American-style; index options European-style and
@@ -530,22 +533,20 @@ The strategy tables are shortened to one or two rows here; a real report lists e
 - 30-day IV 43.5%, 34.1 vol points above 20-day realized volatility (9.4%); IV history building, 1 of 60
   days, and ACME has no CBOE volatility index.
 - Skew: RR25 4.6 vol points (put skew).
-- Data: CBOE's own iv30 (38.0%) differs from the 30-day constant-maturity IV (43.5%) by more than 1 vol
-  point; the 30-day window contains earnings.
+- Data: every price is the close of 2026-11-05; the 30-day IV window contains earnings.
 
 ## 2. Snapshot
 | Item | Value |
 |---|---|
 | Name / kind | Acme Synthetic Inc. · stock (from FMP) |
-| Spot | 100.00 (close; −1.5% from 101.50) |
-| Data time | 2026-11-05 16:00 New York, session closed; feed 16:30 (CBOE delayed quotes, ~15 min) |
-| Data source | CBOE delayed quotes (~15 min) + FMP stable API (official) + Massive API |
-| CBOE iv30 | 38.0% |
+| Spot | 100.00 (close; +0.9% from 99.12) |
+| Data time | 2026-11-05 16:00 New York, session closed (end-of-day quotes, released at 09:30 on the next trading day) |
+| Data source | MarketData.app end-of-day chains + FMP stable API (official) + Massive API |
 | Chain | 1,924 live contracts in 13 expiries; 99.6% with a two-sided quote, 100% with an IV |
 | History store | 1 day (2026-11-05, saved this run) |
-| API calls | 14 network, 0 from cache |
+| API calls | 15 network, 0 from cache; 10 MarketData.app credits used, 90 of 100 left |
 
-- CBOE iv30 38.0% differs from the 30-day constant-maturity IV 43.5% by more than 1 vol point.
+No data-quality warnings.
 
 ## 3. Market context
 | Benchmark | Reading | Rule or detail |
@@ -695,18 +696,18 @@ Headlines and sentiment labels come from the news provider; they neither explain
 move.
 
 ## 13. Methodology & caveats
-- Data: CBOE delayed quotes (~15 min) + FMP stable API (official) + Massive API, data time 2026-11-05 16:30
-  New York; open interest from the previous trading day. CBOE keeps no history: the local store has 1 day.
-  Massive supplied the short data, the headlines, the Treasury curve and the holiday calendar.
-- Forward from put-call parity (zero rates); ATM IV backed out of the ATM straddle; RR25 from CBOE's
+- Data: MarketData.app end-of-day chains + FMP stable API (official) + Massive API, data time 2026-11-05 16:00
+  New York; open interest from the previous trading day. The local history store has 1 day. Massive supplied
+  the short data, the headlines, the Treasury curve and the holiday calendar.
+- Forward from put-call parity (zero rates); ATM IV backed out of the ATM straddle; RR25 from the feed's
   per-contract IVs; dealer gamma with a sticky-strike assumption; earnings reactions are two-day
   close-to-close moves; all probabilities are risk-neutral.
 - Discounting: ACME options are American-style and not discounted; the market context's SPX straddles were
   discounted with the Treasury curve of 2026-11-03 (30-day rate 4.00%, 1-year 4.24%).
 - Calendar check: the exchange holiday calendar from Massive matches scripts/config.py from 2026-11-06
   through 2027-09-06 (12 dates).
-- Self-checks: the straddle-implied ATM IV differs from CBOE's by at most 0.15% on the expiries up to 30
-  days; CBOE gamma and recomputed gamma correlate at 1.00.
+- Self-checks: the straddle-implied ATM IV differs from the feed's by at most 0.15% on the expiries up to 30
+  days; the feed's gamma and recomputed gamma correlate at 1.00.
 - Definitions: references/methodology.md and references/strategies.md. Interactive charts: chart.html.
 
 *This is options-market analysis for information only, not investment advice.*

@@ -447,8 +447,10 @@ def _ticker_kpis(metrics: dict) -> list:
 def _meta(metrics: dict, mode: str, **extra) -> dict:
     dq = metrics.get("data_quality") or {}
     fmp, massive = _connection(metrics), _connection(metrics, "massive")
+    marketdata = _connection(metrics, "marketdata")          # None: the chains come from CBOE
     return {"mode": mode, "as_of": metrics["as_of"], "quote_time": metrics["quote_time"],
-            "data_source": metrics["data_source"], "disclaimer": C.DISCLAIMER, "connection": fmp,
+            "data_source": metrics["data_source"], "feed": "marketdata" if marketdata else "cboe",
+            "chain_connection": marketdata, "disclaimer": C.DISCLAIMER, "connection": fmp,
             "fmp_configured": fmp is not None, "massive_connection": massive, "massive_configured": massive is not None,
             "stale": dq.get("stale"), "delay_note": dq.get("delay_note"), **extra}
 

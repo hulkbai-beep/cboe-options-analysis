@@ -36,14 +36,15 @@ def real_data() -> Path:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def no_massive_key(tmp_path_factory):
-    """No test reaches Massive through the environment: MASSIVE_API_KEY is removed (the cloud environment and a
-    machine that ran `setx MASSIVE_API_KEY` have one), the Windows registry is not read and the Massive cache is a
-    temporary folder; a test that wants Massive passes a fake client. Session-scoped and autouse, so it is in place
-    before every session and module fixture that runs an analysis."""
+def no_keys(tmp_path_factory):
+    """No test reaches MarketData.app or Massive through the environment: MARKETDATA_TOKEN and MASSIVE_API_KEY are
+    removed (the cloud environment and a machine that ran `setx` have them), the Windows registry is not read and the
+    Massive cache is a temporary folder; a test that wants one of them passes a client with a fake transport.
+    Session-scoped and autouse, so it is in place before every session and module fixture that runs an analysis."""
     import winenv
     with pytest.MonkeyPatch.context() as mp:
-        mp.delenv("MASSIVE_API_KEY", raising=False)
+        for name in ("MASSIVE_API_KEY", *C.MARKETDATA_TOKEN_ENV):
+            mp.delenv(name, raising=False)
         mp.setenv("MASSIVE_CACHE_DIR", str(tmp_path_factory.mktemp("massive_cache")))
         mp.setattr(winenv, "load_user_env", lambda names=None: [])
         yield

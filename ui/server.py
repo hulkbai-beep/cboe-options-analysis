@@ -14,13 +14,14 @@ Routes
                               both return {"metrics": ..., "chart": ...}; errors return {"error": ...} and, for a
                               refused symbol (VIX, DJX), "error_id"
 
-Status codes: 404 unknown symbol on CBOE, 502 CBOE unreachable or unusable, 400 invalid symbol or nothing to
-analyse (VIX in ticker mode, no live contracts), 500 anything else (redacted traceback on stderr).
+Status codes: 404 no option chain for the symbol, 502 the chain source (MarketData.app or CBOE) unreachable or
+unusable, 400 invalid symbol or nothing to analyse (VIX in ticker mode, no live contracts), 500 anything else
+(redacted traceback on stderr).
 
-Connection settings come from the environment exactly as for the scripts. On Windows, FMP_*, MASSIVE_* and OA_*
-values saved with `setx` are also read from the registry, so a terminal opened before `setx` still works. For the
-third-party proxy at 54.236.92.205, FMP_TLS_VERIFY=0 is set for this process only, and only if FMP_TLS_VERIFY is
-not set already. The API key is never printed.
+Connection settings come from the environment exactly as for the scripts. On Windows, MARKETDATA_TOKEN, FMP_*,
+MASSIVE_* and OA_* values saved with `setx` are also read from the registry, so a terminal opened before `setx` still
+works. For the third-party proxy at 54.236.92.205, FMP_TLS_VERIFY=0 is set for this process only, and only if
+FMP_TLS_VERIFY is not set already. No API key or token is ever printed.
 """
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
 
-from winenv import load_user_env  # noqa: E402  (needs the path above)
+import config as C  # noqa: E402  (needs the path above)
+from winenv import load_user_env  # noqa: E402
 
 DEFAULT_PORT = 8987
 SKIP_TLS_HOSTS = {"54.236.92.205"}   # third-party FMP proxy with a self-signed certificate
@@ -48,12 +50,14 @@ STATIC_TYPES = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
 }
+NO_TOKEN_WARNING = ("MARKETDATA_TOKEN not set: the option chains come from CBOE's free feed, which CBOE has blocked "
+                    "since December 2026")
 NO_KEY_WARNING = ("FMP_API_KEY not set: earnings, realized volatility, dividends and the price cone will be "
                   "unavailable")
 NO_MASSIVE_WARNING = ("MASSIVE_API_KEY not set (optional): short interest, news, the Treasury discount curve and the "
                       "holiday-calendar check will be unavailable")
 
-_lock = threading.Lock()  # the CBOE/FMP/Massive caches, rate limits and the history store: one analysis at a time
+_lock = threading.Lock()  # the data caches, rate limits and the history store: one analysis at a time
 
 
 # ---------------------------------------------------------------------------- environment
@@ -70,7 +74,7 @@ def apply_proxy_tls_rule() -> bool:
 
 def redact(text: str) -> str:
     """Remove the API keys (and any apikey=... query value) from a message."""
-    for name in ("FMP_API_KEY", "MASSIVE_API_KEY"):
+    for name in ("FMP_API_KEY", "MASSIVE_API_KEY", *C.MARKETDATA_TOKEN_ENV):
         key = os.environ.get(name, "").strip()
         if key:
             text = text.replace(key, "***")
@@ -95,10 +99,10 @@ def _error(exc: Exception) -> tuple[int, dict]:
     """(HTTP status, payload) for an exception, in the order of plan 9.1."""
     kinds = {c.__name__ for c in type(exc).__mro__}
     msg = redact(str(exc)) or type(exc).__name__
-    if "NotFound" in kinds:
-        return 404, {"error": f"No option chain on CBOE: {msg}"}
-    if "CboeError" in kinds:                         # CboeUnreachable and any other CBOE failure
-        return 502, {"error": f"CBOE error: {msg}"}
+    if "SymbolNotFound" in kinds:
+        return 404, {"error": f"No option chain on {exc.source}: {msg}"}
+    if "ChainError" in kinds:                        # the source is unreachable, blocked, out of credits, ...
+        return 502, {"error": f"{exc.source} error: {msg}"}
     if isinstance(exc, (ValueError, LookupError)):   # invalid symbol, VIX refused, no live contracts
         payload = {"error": msg}
         if getattr(exc, "error_id", None):
@@ -229,6 +233,8 @@ def main(argv=None):
     if apply_proxy_tls_rule():
         print("Note: HTTPS certificate verification is off for the FMP proxy 54.236.92.205 "
               "(this process only).", file=sys.stderr)
+    if not any(os.environ.get(name) for name in C.MARKETDATA_TOKEN_ENV):
+        print(f"Warning: {NO_TOKEN_WARNING}. See SKILL.md > Setup.", file=sys.stderr)
     if not os.environ.get("FMP_API_KEY"):
         print(f"Warning: {NO_KEY_WARNING}. See SKILL.md > Setup.", file=sys.stderr)
     if not os.environ.get("MASSIVE_API_KEY"):

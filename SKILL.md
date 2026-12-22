@@ -1,26 +1,50 @@
 ---
 name: cboe-options-analysis
-description: US stock, ETF and index options analysis from CBOE's free delayed option chains, with optional FMP and Massive data and a local interactive UI - expected moves by expiry, earnings implied move versus past earnings reactions, implied volatility level, term structure and percentile, IV versus realized volatility, put-call skew and smile, open interest by strike, put/call ratios, short interest, dealer gamma exposure (GEX) and the zero-gamma level, screens for cash-secured puts, covered calls, long calls and puts and earnings straddles with per-contract money arithmetic, and a market risk thermometer (VIX, SPX term structure, skew, gamma). Use it whenever the user asks about options, an option chain, implied volatility, expected move, earnings move, skew, gamma, open interest, max pain, put/call ratio or selling puts, including Chinese requests such as 期权, 期权链, 隐含波动率, 预期波动, 财报波动, 波动率偏斜, 期限结构, 持仓量, 未平仓, 最大痛点, 卖put, 备兑, 期权策略, 大盘情绪, 恐慌指数 - even if they do not mention CBOE.
+description: US stock, ETF and index options analysis from free end-of-day option chains, with optional FMP and Massive data and a local interactive UI - expected moves by expiry, earnings implied move versus past earnings reactions, implied volatility level, term structure and percentile, IV versus realized volatility, put-call skew and smile, open interest by strike, put/call ratios, short interest, dealer gamma exposure (GEX) and the zero-gamma level, screens for cash-secured puts, covered calls, long calls and puts and earnings straddles with per-contract money arithmetic, and a market risk thermometer (VIX, SPX term structure, skew, gamma). Use it whenever the user asks about options, an option chain, implied volatility, expected move, earnings move, skew, gamma, open interest, max pain, put/call ratio or selling puts, including Chinese requests such as 期权, 期权链, 隐含波动率, 预期波动, 财报波动, 波动率偏斜, 期限结构, 持仓量, 未平仓, 最大痛点, 卖put, 备兑, 期权策略, 大盘情绪, 恐慌指数 - even if they do not mention CBOE.
 ---
 
-# Options analysis (CBOE)
+# Options analysis
 
-`scripts/analyze.py` downloads the whole option chain of one symbol from CBOE's free delayed feed (about 15
-minutes behind, no key), adds optional FMP data (earnings dates, dividends, daily closes) and optional Massive
-data (short interest, headlines, the Treasury discount curve, a holiday-calendar check), computes every number
-and writes `metrics.json` plus a self-contained `chart.html`. Claude then writes `report.md` from `metrics.json`
-only, following `references/report_template.md` (one ticker) or `references/market_template.md` (the market
-thermometer). Python does the arithmetic; Claude does the explaining. Probabilities are risk-neutral, read from
-option prices. The output describes the options market. It is not advice.
+`scripts/analyze.py` downloads the whole option chain of one symbol, adds optional FMP data (earnings dates,
+dividends, daily closes) and optional Massive data (short interest, headlines, the Treasury discount curve, a
+holiday-calendar check), computes every number and writes `metrics.json` plus a self-contained `chart.html`.
+Claude then writes `report.md` from `metrics.json` only, following `references/report_template.md` (one ticker) or
+`references/market_template.md` (the market thermometer). Python does the arithmetic; Claude does the explaining.
+Probabilities are risk-neutral, read from option prices. The output describes the options market. It is not advice.
+
+The chains come from MarketData.app's free plan: the closing quotes of the last finished session, released at 09:30
+New York on the next trading day. Without its token they come from CBOE's free delayed feed, which CBOE has blocked
+since December 2026 (Setup 2).
 
 ## Setup (once)
 
 1. `pip install -r requirements.txt` (pandas, numpy, pyarrow, truststore and certifi; Python 3.11+, built with
    Python 3.13, pandas 3.0, numpy 2.5 and pyarrow 26). Windows also gets `tzdata`. truststore lets the operating
    system check HTTPS certificates, and certifi adds the standard root list (see Troubleshooting).
-2. **CBOE needs no key.** The machine must reach `cdn.cboe.com` and `cdn-api.cboe.com` (CBOE answers every request
-   with a 307 redirect to `cdn-api`). Add `financialmodelingprep.com` when FMP is used and `api.massive.com` when
-   Massive is used. In a sandbox with a network allowlist, every one of these hosts must be on it.
+2. **The option chains: a free MarketData.app token.** The free plan of marketdata.app is enough (no card, 100
+   credits a day, personal and non-professional use). Set the token as an environment variable, never in a file or a
+   command you show:
+   - Windows: `setx MARKETDATA_TOKEN "<token>"`, then open a **new** terminal and restart Claude and any running
+     `ui/server.py`. macOS / Linux: `export MARKETDATA_TOKEN=<token>` in the shell profile. The scripts also accept
+     the name `MARKETDATA`.
+   - Never print, echo or log the token, and never ask the user to paste it into the chat. The scripts redact it.
+   - Then `python scripts/marketdata_client.py check`: the token, the credits left and the latest session (costs no
+     credits).
+   - **Release:** a session's chain is out at 09:30 New York on the next trading day. Before that a run uses the
+     session before; `as_of` says which.
+   - **Credits:** 1 per 1,000 contracts, rounded up: in December 2026 SPX 31, XSP 17, NDX 16, SPY 13, QQQ and RUT 11,
+     META 8, IWM and TSLA 6, MSFT, NVDA and GOOGL 5, AMZN 3, VIX 2, AAPL 0. The market view takes 63 and the SPX and
+     VIX market context of a ticker run 33. Each chain is downloaded once per session and then read from the cache.
+     New credits come at 09:30 New York.
+   - **One internet address at a time:** after the token was used on another computer or through a VPN, MarketData.app
+     refuses it for 5 minutes (HTTP 403). Wait, then run once more.
+   - **Without the token** the chains come from CBOE's free delayed feed (no key, about 15 minutes behind). Since
+     December 2026 CBOE's own firewall refuses those files. That is CBOE's decision: never try to get around it (no
+     changed headers, proxies or browser automation), and offer the token instead. CBOE's volatility-index histories
+     are still open and always come from there.
+   - **Hosts:** the machine must reach `api.marketdata.app`, `cdn.cboe.com` and `cdn-api.cboe.com` (CBOE redirects to
+     it), `financialmodelingprep.com` when FMP is used and `api.massive.com` when Massive is used. In a sandbox with
+     a network allowlist, every one of these hosts must be on it.
 3. **FMP is optional.** Without it the chain-based modules all work; earnings, realized volatility, dividends and
    the price cone show as unavailable. To use it, set the key as an environment variable, never in a file or a
    command you show:
@@ -53,12 +77,13 @@ option prices. The output describes the options market. It is not advice.
    - The scripts send it only in the `Authorization` header, never in a URL, a cache file or the output.
    - Then `python scripts/massive_client.py check NVDA`: the endpoints the plan includes and the holiday calendar
      against `scripts/config.py`, without the key (about a minute: the free plan allows 5 requests a minute).
-6. **History store.** IV Rank, the skew percentile and open-interest changes need saved chains, because CBOE keeps
-   no history. They go to `$OA_DATA_DIR` (default `~/options-data`). To move it: `setx OA_DATA_DIR "D:\options-data"`
-   on Windows, then restart Claude and any running `ui/server.py`. See "History and snapshots".
-7. **Check the connections:** `python scripts/cboe_client.py check SPY` (redirect, status, sizes, feed time,
-   contracts), with an FMP key `python scripts/fmp_client.py check` (route and which endpoints the plan includes,
-   without the key), and with a Massive key `python scripts/massive_client.py check NVDA` (step 5).
+6. **History store.** IV Rank, the skew percentile and open-interest changes need saved chains: a run downloads only
+   the latest session. They go to `$OA_DATA_DIR` (default `~/options-data`). To move it:
+   `setx OA_DATA_DIR "D:\options-data"` on Windows, then restart Claude and any running `ui/server.py`. See "History
+   and snapshots".
+7. **Check the connections:** `python scripts/marketdata_client.py check` (step 2), with an FMP key
+   `python scripts/fmp_client.py check` (route and which endpoints the plan includes, without the key), and with a
+   Massive key `python scripts/massive_client.py check NVDA` (step 5).
 
 ## Workflow
 
@@ -75,8 +100,10 @@ option prices. The output describes the options market. It is not advice.
    or `python scripts/analyze.py --market [--out DIR] [--data-dir DIR] [--refresh] [--no-save]`.
    - Output goes to `./oa-output/<TICKER>_<as_of>/` (`MARKET_<as_of>` for the market). From inside the skill
      folder it goes to `~/oa-output/` instead, so results never land in the skill.
-   - An uncached stock run makes about 8 requests (4 to CBOE, 4 to FMP); the market view about 9. A chain of a
-     closed session stays cached until 09:30 New York the next trading day; an open session's chain for 5 minutes.
+   - An uncached stock run makes about 9 requests (4 to MarketData.app, 1 to CBOE for the VIX history, 4 to FMP); the
+     market view about 10. The first ticker run on a session costs the credits of its own chain plus 33 for the market
+     context, later ones only those of their own chain; `--no-market-context` saves the 33. The terminal and
+     `meta.connection.marketdata.credits` show the credits used and left.
    - With Massive, a stock run with the market context adds 6 requests, an ETF 5 (one more for either when FMP gave
      no answer on dividends: not configured, rejected, unreachable or restricted; one fewer without the market
      context), a European index or the market view 2, an American-style index (OEX) 2 with the market context and
@@ -88,7 +115,7 @@ option prices. The output describes the options market. It is not advice.
      of waiting again.
    - A closed session's chain and summary row are saved to the history store (not with `--no-save`, not intraday,
      never overnight quotes).
-   - Exit codes: 0 OK; 1 a symbol, data or CBOE problem (the message on stderr says which); 2 bad arguments. FMP
+   - Exit codes: 0 OK; 1 a symbol or option-chain problem (the message on stderr says which); 2 bad arguments. FMP
      and Massive problems never fail a run: the affected blocks say why they are unavailable.
 3. **Read `metrics.json`** (30-60 KB). Skip the bulky parts: `volatility.iv_rank.series`,
    `term_structure.forward_vols`, `skew.by_expiry` and `meta.config_snapshot` (the templates say when one is
@@ -106,7 +133,7 @@ option prices. The output describes the options market. It is not advice.
 - Type a symbol, or switch to Market, and get the same analysis and chart in the browser.
 - The interface is English in version 1 (the text lives in `ui/i18n.js`, ready for another language).
 - It listens on localhost only and refuses requests addressed to any other host name. On Windows it reads
-  `FMP_*`, `MASSIVE_*` and `OA_*` values saved with `setx` even in an older terminal.
+  `MARKETDATA_TOKEN`, `FMP_*`, `MASSIVE_*` and `OA_*` values saved with `setx` even in an older terminal.
 - It is optional; the command line is the main path.
 
 ## Interpretation rules
@@ -138,7 +165,8 @@ option prices. The output describes the options market. It is not advice.
   hedging, so compare the day's ratio with `positioning.short.volume.avg_ratio` and read the trend. Short
   interest is context, never a squeeze forecast; never call it high, low or crowded.
 - **Always state:**
-  - the delay and the data time (`quote_time`), and overnight (GTH) quotes when `data_quality.overnight_quotes`;
+  - the delay (`data_quality.delay_note`) and the data time (`quote_time`): with MarketData.app every price is the
+    close of `as_of`, not today's; and overnight (GTH) quotes when `data_quality.overnight_quotes`;
   - open interest is the previous trading day's;
   - the GEX assumption (customers sell calls and buy puts), and that single-stock GEX is low confidence;
   - unusual-activity direction is unknown; max pain is weak evidence;
@@ -163,11 +191,12 @@ option prices. The output describes the options market. It is not advice.
 | `--market` | flag | off | the market thermometer (SPX, SPY, QQQ, IWM, VIX) instead of one ticker |
 | `--out` | folder | `./oa-output/<TICKER>_<as_of>/` | where `metrics.json` and `chart.html` go |
 | `--data-dir` | folder | `$OA_DATA_DIR`, else `~/options-data` | the history store |
-| `--refresh` | flag | off | ignore the CBOE, FMP and Massive caches and fetch again |
+| `--refresh` | flag | off | ignore the caches and fetch again (a finished session's MarketData.app chain does not change and is not downloaded twice) |
 | `--no-save` | flag | off | do not store today's chain and summary row |
 | `--no-market-context` | flag | off | skip the SPX / VIX market context of a ticker run |
 | `OA_DATA_DIR` | folder | `~/options-data` | history store (chains, summaries, snapshot log, tickers.txt) |
-| `OA_CACHE_DIR` | folder | `~/.cache/cboe-options` | CBOE response cache |
+| `OA_CACHE_DIR` | folder | `~/.cache/cboe-options` | CBOE and MarketData.app response cache (never contains the token) |
+| `MARKETDATA_TOKEN` | token | unset | option chains from MarketData.app; unset: from CBOE's blocked feed |
 | `FMP_API_KEY` | key | unset | enables the FMP blocks |
 | `FMP_BASE_URL` | URL | unset (official FMP) | only for a third-party proxy |
 | `FMP_TLS_VERIFY` | `0` / `1` | `1` | `0` only per process, only for a proxy; ignored for the official host |
@@ -187,9 +216,12 @@ All analysis thresholds live in `scripts/config.py`, and each run records them i
   the whole chain of each symbol (parquet) and one summary row per trading day. Without symbols it reads
   `<data-dir>/tickers.txt`, written from a default list (SPY, QQQ, IWM, SPX, VIX and seven large stocks) the first
   time. `python scripts/snapshot.py --rebuild-summary [TICKER ...]` rebuilds the summaries from the stored chains.
-- Run it once per trading day between 16:30 and 20:00 New York time: SPX, XSP and VIX options trade overnight from
-  20:15 and an overnight version is never stored. Files are named after the trading day the data belongs to, so
-  extra runs (weekends, holidays, retries) skip what is saved. Exit code 1 means at least one symbol failed.
+- Run it once per trading day. With MarketData.app: any time from 09:45 New York, when the chains of the session
+  before are out. The default list costs 95 of the free plan's 100 credits, and that day's analyses of those symbols
+  and the market view then read the cache. With CBOE's feed: between 16:30 and 20:00 New York, because SPX, XSP and
+  VIX options trade overnight from 20:15 and an overnight version is never stored.
+- Files are named after the trading day the data belongs to, so extra runs (weekends, holidays, retries) skip what is
+  saved. A day without a run stays missing. Exit code 1 means at least one symbol failed.
 - The schedule is the user's to create (Windows Task Scheduler or cron); `README.md` has the exact commands. Every
   ticker run of a closed session also saves its chain.
 - With `MASSIVE_API_KEY`, the summary rows of European indices (SPX, NDX, RUT, XSP) are discounted with the latest
@@ -207,15 +239,19 @@ All analysis thresholds live in `scripts/config.py`, and each run records them i
 - **ETFs and indices** have no earnings, earnings straddle or ex-event IV. An index has no covered call. These
   show as unavailable with a reason; that is expected.
 - **VIX** in the ticker view exits 1 with a message: use `--market`. `DJX` exits 1 as unsupported.
-- **An index not in the built-in table** (e.g. `OEX`): CBOE answers 403 for `OEX` and the run retries `_OEX`, adds
-  the note "index not in INDEX_SYMBOLS: settlement and exercise style unverified" and has no FMP data. Mention it.
-- **Overnight quotes** (SPX, XSP and VIX after 20:15 New York): option prices come from the GTH session, the
-  underlying is still the 16:00 close, and the spot used is the first expiry's forward
+- **MarketData.app** gives neither CBOE's iv30 (`snapshot.iv30_cboe` is null) nor the underlying's change: the
+  change comes from FMP's previous close and is null without FMP and for NDX. Its chains of OEX, XEO, DJX, MRUT and
+  XND carry no IV, so those runs stop with a message that says so.
+- **An index not in the built-in table:** with MarketData.app type it with `^` in front, or it is taken for a stock;
+  CBOE's feed finds it by itself (it answers 403 for `OEX` and the run retries `_OEX`). The run adds the note "index
+  not in INDEX_SYMBOLS: settlement and exercise style unverified" and has no FMP data. Mention it.
+- **Overnight quotes** (CBOE's feed only; SPX, XSP and VIX after 20:15 New York): option prices come from the GTH
+  session, the underlying is still the 16:00 close, and the spot used is the first expiry's forward
   (`snapshot.spot_basis = forward_first_expiry`). Say so; nothing is saved.
-- **Intraday data** (`data_quality.session_closed` false): values change during the day; ranks compare an
-  intraday value with closing history; nothing is saved; contracts expiring today are left out of the expected
-  move, the gamma profile and the IV self-check.
-- **Stale data** (`data_quality.stale.is_stale`): the feed is older than the last trading day; report it first.
+- **Intraday data** (CBOE's feed only; `data_quality.session_closed` false): values change during the day; ranks
+  compare an intraday value with closing history; nothing is saved; contracts expiring today are left out of the
+  expected move, the gamma profile and the IV self-check.
+- **Stale data** (`data_quality.stale.is_stale`): a newer session should be out already; report it first.
 - **Early-close days** (13:00 New York) and holidays come from the calendar in `scripts/config.py`, which needs a
   yearly update. With Massive, `data_quality.calendar_check` compares it with the exchange calendar; the
   `calendar_mismatch` warning names the dates that differ: report it with the data warnings and tell the user
@@ -238,16 +274,27 @@ All analysis thresholds live in `scripts/config.py`, and each run records them i
 
 ## Troubleshooting
 
-- `python scripts/cboe_client.py check [SYMBOL]` shows the final URL after the redirect, the HTTP status, sizes,
-  the feed time and the contract count. A 403 with `AccessDenied` means CBOE has no such symbol (indices need the
-  `_` form, which the scripts add); a 403 without it, or timeouts, mean a network block: check the allowlist
-  (`cdn.cboe.com` and `cdn-api.cboe.com`).
-- `python scripts/cboe_client.py clear-cache` deletes cached chains and index files.
+- `python scripts/marketdata_client.py check [SYMBOL]` shows the certificate trust, whether the token is accepted, the
+  credits left, the latest session and the contract count (default AAPL, which costs no credits).
+  `python scripts/marketdata_client.py clear-cache` deletes the cached chains; downloading them again costs credits.
+- `MarketData.app error: the token was rejected`: set `MARKETDATA_TOKEN` again with a token from the user's
+  MarketData.app dashboard, then a new terminal and a restart of Claude and `ui/server.py`.
+- `MarketData.app error: access refused (HTTP 403)`: the token was used from another internet address in the last 5
+  minutes. Wait 5 minutes and run once more; do not retry in a loop.
+- `MarketData.app error: no credits left`: new ones arrive at the time the message names. Symbols already downloaded
+  for the session still work from the cache.
+- `CBOE error: CBOE's own firewall refuses SPY.json`: no MarketData.app token is set, or this process started before
+  it was set (Setup 2).
+- `python scripts/cboe_client.py check [SYMBOL]` tests CBOE's chain feed: the final URL after the redirect, the HTTP
+  status, sizes, the feed time and the contract count. A 403 with `AccessDenied` means CBOE has no such symbol
+  (indices need the `_` form, which the scripts add); any other 403, or timeouts, mean a network block: check the
+  allowlist (`cdn.cboe.com` and `cdn-api.cboe.com`).
+- `python scripts/cboe_client.py clear-cache` deletes CBOE's cached chains and index files.
 - `python scripts/fmp_client.py check [SYMBOL]` shows the FMP route and which endpoints work on the plan;
   `python scripts/fmp_client.py clear-cache` clears the FMP cache and the saved proxy detection.
-- `TLS certificate verification failed for cdn.cboe.com` (or `HTTPS certificate verification failed for
-  financialmodelingprep.com`): the message gives the reason, who issued the certificate the network presented and
-  what was trusted. If it says truststore or certifi is not installed, ask the user to run
+- `TLS certificate verification failed for api.marketdata.app` (or `cdn.cboe.com`, or `HTTPS certificate verification
+  failed for financialmodelingprep.com`): the message gives the reason, who issued the certificate the network
+  presented and what was trusted. If it says truststore or certifi is not installed, ask the user to run
   `python -m pip install -r requirements.txt` with the same Python and to copy the skill folder again. If the
   issuer is not a public authority (a company proxy, an antivirus or a VPN app), something inspects HTTPS: the user
   can save its root certificate as a PEM file and set `SSL_CERT_FILE` to it (Windows: `setx SSL_CERT_FILE "<path>"`,
@@ -267,7 +314,7 @@ All analysis thresholds live in `scripts/config.py`, and each run records them i
 - `Massive key rejected` in `meta.notes`: the key is wrong or expired; run `massive_client.py check`. After
   `setx`, a new terminal and a restart of Claude and `ui/server.py` are needed.
 - `Massive unreachable: ...` or `HTTPS certificate verification failed for api.massive.com`: the same causes and
-  fixes as for CBOE and FMP above (allowlist `api.massive.com`; requirements, `SSL_CERT_FILE`). Never turn
+  fixes as for the other hosts above (allowlist `api.massive.com`; requirements, `SSL_CERT_FILE`). Never turn
   verification off.
 - `python -m pytest -q -p no:cacheprovider` runs the offline tests (no network, no key) on synthetic chains.
 

@@ -3,8 +3,9 @@ The market view (plan 7) and the market context of the ticker mode (plan 5.10).
 
 - member(key, kind, payload, rates=None) -> ctx with the chain modules (term structure, expected move, skew,
   positioning, gamma) of one MARKET_UNIVERSE member, the same computation as the ticker mode.
-- vix_block(vix_session, vix_rows, vix3m_rows, vix9d_rows, as_of): level, band, change, 1-year percentile and
-  the VIX/VIX3M and VIX9D/VIX ratios with their percentiles (CBOE index CSVs aligned on common dates).
+- vix_block(vix_session, vix_rows, vix3m_rows, vix9d_rows, as_of): level, band, change (from the VIX history when the
+  chain feed gives no previous close), 1-year percentile and the VIX/VIX3M and VIX9D/VIX ratios with their
+  percentiles (CBOE index CSVs aligned on common dates).
 - thermometer(vix, spx_mods, hv20): the six flags with value, threshold and fired, and the summary label.
 - market_context(spx_ctx, vix_session, vix_rows): the small table of the ticker mode.
 """
@@ -54,6 +55,9 @@ def vix_block(vix_session: dict | None, vix_rows, vix3m_rows, vix9d_rows, as_of:
         level = vix_session.get("px")
         prev = vix_session.get("prev_close")
         chg = vix_session.get("change_pct")
+        before = vix.get(CH.prev_trading_day(vix_session["as_of"]))
+        if prev is None and before and level:
+            prev, chg = before, level / before - 1
     else:
         d_last = max(vix)
         level, prev, chg = vix[d_last], None, None

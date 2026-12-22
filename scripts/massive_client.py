@@ -581,7 +581,7 @@ def _cmd_check(symbol: str) -> int:
                   f"{calendar_label(m['config'], m['config_close'])}{' (' + m['name'] + ')' if m.get('name') else ''}")
     print(f"\nNetwork calls used: {client.stats['network_calls']}")
     print("Massive is optional for this skill: without it, short interest, news, the Treasury discount curve and the "
-          "calendar check are unavailable and everything from CBOE and FMP still works.")
+          "calendar check are unavailable and everything from the option chains and FMP still works.")
     return 0
 
 

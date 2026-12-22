@@ -26,7 +26,7 @@
 
       // header and notices
       as_of: "as of", data_time: hm => `quotes at ${hm} ET`, source: "Data",
-      badge_delayed: "Delayed ~15 min", badge_overnight: "Overnight (GTH) quotes", badge_intraday: "Intraday",
+      badge_delayed: "Delayed ~15 min", badge_eod: "End-of-day data", badge_overnight: "Overnight (GTH) quotes", badge_intraday: "Intraday",
       badge_stale: "Stale quotes",
       notice_fmp_missing: "FMP_API_KEY is not set: earnings, realized volatility, dividends and the price cone are unavailable. Everything from the option chain is shown.",
       notice_fmp_missing_market: "FMP_API_KEY is not set: S&P 500 realized volatility (the realized-above-implied flag) is unavailable.",
@@ -79,7 +79,7 @@
       gex_note: "Assumes dealers are long the calls and short the puts that customers trade, which is a convention, not a fact. Read the sign and the zero-gamma level, not the dollar size.",
 
       // legends and toggles
-      lg_closes: "Closes", lg_band: "±1σ cone", lg_cm: "Constant maturity", lg_kinks: "Kinks", lg_cboe_iv: "CBOE IV",
+      lg_closes: "Closes", lg_band: "±1σ cone", lg_cm: "Constant maturity", lg_kinks: "Kinks", lg_cboe_iv: "Feed IV",
       lg_gex_bars: "GEX by strike", lg_gex_profile: "Gamma profile",
       win_next: "Next expiry", win_d30: dte => `≤ ${dte} DTE`, win_d45: dte => `≤ ${dte} DTE`, win_all: "All",
 
@@ -94,7 +94,7 @@
       kink_title: (from, to, fv) => `Kink from ${from} to ${to}: forward volatility ${fv}`,
       earnings_marker: date => `earnings ${date}`, cm_title: (d, v) => `${d}-day constant-maturity IV ${v}`,
       extrapolated: "extrapolated", dropped_title: (exp, reason) => `${exp} left out: ${reason}`,
-      atm_iv: "ATM IV", cboe_iv: "CBOE IV", fwd_vol_to: to => `forward vol to ${to}`,
+      atm_iv: "ATM IV", cboe_iv: "Feed IV", fwd_vol_to: to => `forward vol to ${to}`,
       negative_variance: "negative variance", shape: "Shape",
 
       // chart 4: smile
@@ -208,16 +208,19 @@
       cal_mismatch_n: (n, through) => `${n} ${n === 1 ? "date differs" : "dates differ"} from the exchange calendar (checked through ${through}):`,
       cal_row: (date, name, exch, conf) => `${date}${name ? ` (${name})` : ""}: exchange ${exch}, scripts/config.py ${conf}`,
       conn_v: (name, route, base, calls) => `${name}: ${route}, ${base} · ${calls} network ${calls === 1 ? "call" : "calls"} this run`,
+      conn_marketdata: (calls, used) => `MarketData.app: ${calls} network ${calls === 1 ? "call" : "calls"} and ${used} ${used === 1 ? "credit" : "credits"} this run`,
+      conn_credits: (left, limit) => `${left} of ${limit} credits left today`,
       conn_tls_off: "certificate verification off", conn_none: name => `${name}: not configured`,
       conn_none_optional: name => `${name}: not configured (optional)`,
-      history_v: (days, first, last, saved) => `${days} trading days stored (${first} to ${last}); today's chain ${saved}`,
+      history_v: (days, first, last, saved) => `${days} trading days stored (${first} to ${last}); this session's chain ${saved}`,
       saved_yes: "was saved", saved_no: "was not saved",
       member_days: (key, n) => `${key}: ${n} ${n === 1 ? "day" : "days"}`,
       approx_surface: "Implied volatility is backed out of mid prices with Black-76 at each expiry's forward (from put-call parity).",
       approx_rn: "Probabilities and the cone are risk-neutral: they come from option prices, not from a forecast.",
       approx_gex: "Dealer gamma assumes dealers are long calls and short puts; real positioning is unknown.",
-      approx_oi: "Open interest is as of the previous close; volume is today's.",
+      approx_oi: "Open interest is as of the previous trading day's close; volume is the session's.",
       approx_delay: "CBOE quotes are delayed about 15 minutes; after the close they are the closing quotes.",
+      approx_eod: "Quotes, implied volatility and greeks are those of the session's close (MarketData.app end-of-day data).",
 
       // market thermometer
       not_computed: "not computed", fired: "fired", not_fired: "no", label_uncertain: "(missing flags could change it)",
@@ -263,7 +266,7 @@
       date_check_kink_elsewhere: "the kink is at other expiries",
       window_recent: "recent history", window_1y: "1 year",
       settle_AM: "AM-settled", settle_PM: "PM-settled", style_american: "American", style_european: "European",
-      ivsrc_straddle: "straddle", ivsrc_cboe_fallback: "CBOE IV", iv30src_history: "history store", iv30src_cboe: "CBOE",
+      ivsrc_straddle: "straddle", ivsrc_cboe_fallback: "feed IV", iv30src_history: "history store", iv30src_cboe: "CBOE",
       evidence_weak: "weak evidence",
       sent_positive: "positive", sent_neutral: "neutral", sent_negative: "negative",
       ratesrc_treasury: "Treasury curve", ratesrc_fixed: "Fixed rate",

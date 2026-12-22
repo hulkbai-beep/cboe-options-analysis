@@ -1,8 +1,8 @@
 """The docs describe the code as it is (plan 11, 12): SKILL.md's frontmatter and length, the options tables against
 argparse, every command line and every skill path the docs name, the folder layout of the README, the config
 constants and environment variables the docs name, and every metrics.json key path the docs name (checked against
-synthetic runs with and without Massive, two of them with a seeded history store so IV Rank and the open-interest
-change are available)."""
+synthetic runs on both chain sources, with and without Massive, two of them with a seeded history store so IV Rank
+and the open-interest change are available)."""
 import json
 import re
 import sys
@@ -20,7 +20,7 @@ import snapshot
 import synth
 import winenv
 from conftest import NOW, SKILL, fakes_for, load_chain
-from fakes import FakeMassive
+from fakes import FakeMassive, marketdata_client
 
 sys.path.insert(0, str(SKILL / "ui"))
 import server  # noqa: E402
@@ -40,7 +40,8 @@ SKILL_PATH = re.compile(r"(?<![\w./~-])(?:scripts|references|ui|tests)/[\w./-]*\
 KEY_PATH = re.compile(r"`([a-z_0-9]+(?:\.(?:[A-Za-z0-9_]+|<[a-z_]+>)|\[\*\])+)`")
 ENV_VARS = {"OA_DATA_DIR", "OA_CACHE_DIR", "OA_TEST_DATA", "FMP_API_KEY", "FMP_BASE_URL", "FMP_TLS_VERIFY",
             "FMP_CACHE_DIR", "FMP_MAX_PER_MIN", "FMP_TIMEOUT", "FMP_PATH_PREFIX", "FMP_AUTH_STYLE", "MASSIVE_API_KEY",
-            "MASSIVE_MAX_PER_MIN", "MASSIVE_MAX_WAIT", "MASSIVE_TIMEOUT", "MASSIVE_CACHE_DIR", "SSL_CERT_FILE"}
+            "MASSIVE_MAX_PER_MIN", "MASSIVE_MAX_WAIT", "MASSIVE_TIMEOUT", "MASSIVE_CACHE_DIR", "SSL_CERT_FILE",
+            *C.MARKETDATA_TOKEN_ENV}
 MASSIVE_VARS = {n for n in winenv.ENV_NAMES if n.startswith("MASSIVE_")}     # winenv reads them from the registry
 
 
@@ -79,6 +80,7 @@ SCRIPT_OPTIONS = {
     "cboe_client.py": set(),
     "fmp_client.py": set(),
     "massive_client.py": set(),
+    "marketdata_client.py": set(),
 }
 
 
@@ -118,16 +120,17 @@ def test_skill_options_table_matches_argparse():
     table = next(t for t in tables(TEXT["SKILL.md"]) if t[0][0] == "Option")
     assert first_column_options(table) == SCRIPT_OPTIONS["analyze.py"]
     env = {re.sub(r"`", "", row[0]) for row in table[1:] if not row[0].startswith("`--")}
-    assert {"TICKER", "OA_DATA_DIR", "OA_CACHE_DIR", "FMP_API_KEY", "FMP_BASE_URL", "FMP_TLS_VERIFY",
-            "FMP_CACHE_DIR"} | MASSIVE_VARS <= env
+    assert {"TICKER", "OA_DATA_DIR", "OA_CACHE_DIR", "MARKETDATA_TOKEN", "FMP_API_KEY", "FMP_BASE_URL",
+            "FMP_TLS_VERIFY", "FMP_CACHE_DIR"} | MASSIVE_VARS <= env
 
 
-def test_massive_variables_are_documented():
-    """Every MASSIVE_* variable (the ones winenv.load_user_env reads from the registry) is named in SKILL.md and
-    README.md."""
+def test_token_and_massive_variables_are_documented():
+    """MARKETDATA_TOKEN and every MASSIVE_* variable (winenv.load_user_env reads them from the registry) are named in
+    SKILL.md and README.md."""
     assert MASSIVE_VARS == {n for n in ENV_VARS if n.startswith("MASSIVE_")}
+    assert set(C.MARKETDATA_TOKEN_ENV) <= set(winenv.ENV_NAMES)
     for name in ("SKILL.md", "README.md"):
-        missing = sorted(n for n in MASSIVE_VARS if f"`{n}`" not in TEXT[name])
+        missing = sorted(n for n in MASSIVE_VARS | {"MARKETDATA_TOKEN"} if f"`{n}`" not in TEXT[name])
         assert not missing, (name, missing)
 
 
@@ -216,19 +219,21 @@ def calendar_mismatch() -> dict:
 
 @pytest.fixture(scope="module")
 def runs(synth_data, tmp_path_factory):
-    """Ticker runs: SPY, NDX, XSP without Massive; ACME (FakeMassive) and SPX (FakeMassive with a calendar mismatch)
-    with a seeded history store. Market runs: without Massive, and with it (and the mismatch). Every run is given its
-    Massive state, so none builds a client from a MASSIVE_API_KEY in the environment (module fixtures are set up
-    before the function-scoped no_massive_key)."""
-    def run(key: str, massive, store=None) -> dict:
+    """Ticker runs: SPY (chains from MarketData.app), NDX, XSP without Massive; ACME (FakeMassive) and SPX (FakeMassive
+    with a calendar mismatch) with a seeded history store. Market runs: MarketData.app without Massive, and CBOE with
+    it (and the mismatch)."""
+    def run(key: str, massive, store=None, marketdata=False) -> dict:
         cboe, fmp = fakes_for(synth_data)
+        if marketdata:
+            cboe = marketdata_client(synth_data, tmp_path_factory.mktemp("cache"), NOW)
         store = store or tmp_path_factory.mktemp("history")
         if key == "MARKET":
             return analyze.run_market(client=cboe, fmp=fmp, now=NOW, data_dir=store, massive=massive)[0]
         return analyze.run_analysis(key, client=cboe, fmp=fmp, now=NOW, data_dir=store, massive=massive)[0]
 
-    out = {"ticker": [run(t, fetch.MassiveState(None)) for t in ("SPY", "NDX", "XSP")],
-           "market": [run("MARKET", fetch.MassiveState(None)), run("MARKET", FakeMassive(data=calendar_mismatch()))]}
+    out = {"ticker": [run(t, fetch.MassiveState(None), marketdata=t == "SPY") for t in ("SPY", "NDX", "XSP")],
+           "market": [run("MARKET", fetch.MassiveState(None), marketdata=True),
+                      run("MARKET", FakeMassive(data=calendar_mismatch()))]}
     for key, massive in (("ACME", FakeMassive()), ("SPX", FakeMassive(data=calendar_mismatch()))):
         store = tmp_path_factory.mktemp(f"seeded_{key}")
         row = run(key, fetch.MassiveState(None))["history"]["summary_row"]

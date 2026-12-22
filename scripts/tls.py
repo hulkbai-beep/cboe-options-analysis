@@ -1,6 +1,6 @@
 """
-HTTPS certificate checks for the CBOE and FMP clients. Verification of the certificate chain and the host name is
-always on; nothing in this module turns it off for a request.
+HTTPS certificate checks of the data clients (*_client.py). Verification of the certificate chain and the host name
+is always on; nothing in this module turns it off for a request.
 
 trust() -> Trust(context, description, missing): a new SSLContext and what it trusts.
 - With truststore (requirements.txt) the operating system verifies, as a browser does: the Windows certificate
