@@ -180,7 +180,7 @@ def test_named_skill_files_exist(name):
 
 def test_readme_folder_layout_lists_every_file():
     block = next(b for b in re.findall(r"^```\n(.*?)^```", TEXT["README.md"], re.M | re.S)
-                 if b.startswith("cboe-options-analysis/"))
+                 if b.startswith("marketdata-options-analysis/"))
     for folder in ("scripts", "references", "ui"):
         for f in sorted((SKILL / folder).iterdir()):
             if f.is_file():

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Minimal client for the Financial Modeling Prep (FMP) *stable* API, used by the
-cboe-options-analysis skill (a copy of the fmp-technical-analysis client with this skill's constants).
+marketdata-options-analysis skill (a copy of the fmp-technical-analysis client with this skill's constants).
 FMP is optional here: without FMP_API_KEY the analysis runs on the option chains alone.
 
 - Standard library only; works on Windows, macOS and Linux.
@@ -64,7 +64,7 @@ OFFICIAL_BASE = "https://financialmodelingprep.com"
 OFFICIAL_HOSTS = {"financialmodelingprep.com", "www.financialmodelingprep.com"}
 AUTH_STYLES = ("header", "bearer", "x-api-key", "query")
 PREFIX_CANDIDATES = ("stable", "")
-USER_AGENT = C.USER_AGENT          # "cboe-options-analysis-skill/1.0"
+USER_AGENT = C.USER_AGENT          # "marketdata-options-analysis-skill/1.0"
 
 DAY = 86400
 TTL_BY_ENDPOINT = {"profile": DAY}

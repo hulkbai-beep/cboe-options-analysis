@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Minimal client for the Massive API (formerly Polygon.io), used by the cboe-options-analysis skill for optional
+Minimal client for the Massive API (formerly Polygon.io), used by the marketdata-options-analysis skill for optional
 data the CBOE chain does not carry: short interest and short sale volume, free float, news with per-ticker
 sentiment, Treasury yields (the discount curve of European index options), the exchange holiday calendar, and
 dividends when FMP gives no answer. Massive is optional: without MASSIVE_API_KEY every analysis runs as

@@ -1,5 +1,5 @@
 """
-Every parameter, threshold and constant the cboe-options-analysis skill uses.
+Every parameter, threshold and constant the marketdata-options-analysis skill uses.
 
 Change values here, never inline in the other scripts. references/methodology.md explains the
 reasoning behind the defaults; each run records the key ones in meta.config_snapshot. Units are given
@@ -11,8 +11,8 @@ import math
 from datetime import date, time as dtime
 
 # ---------------------------------------------------------------------------- identity and output
-SKILL_NAME = "cboe-options-analysis"
-USER_AGENT = "cboe-options-analysis-skill/1.0"   # sent to every data source
+SKILL_NAME = "marketdata-options-analysis"
+USER_AGENT = "marketdata-options-analysis-skill/1.0"   # sent to every data source
 DISCLAIMER = "This is options-market analysis for information only, not investment advice."
 OUTPUT_DIR = "oa-output"          # ./oa-output/<KEY>_<as_of>/ (or ~/oa-output/... from inside the skill folder)
 METRICS_SIG_DIGITS = 6            # metrics.json floats are rounded to this many significant digits
@@ -23,7 +23,8 @@ CHART_VALUE_SIG_DIGITS = 6        # significant digits kept for other chart floa
 DATA_DIR_ENV = "OA_DATA_DIR"              # history store (chains/, summary/, raw/, logs/, tickers.txt)
 DATA_DIR_DEFAULT = "options-data"         # ~/options-data
 CACHE_DIR_ENV = "OA_CACHE_DIR"            # CBOE and MarketData.app response cache
-CACHE_DIR_DEFAULT = (".cache", "cboe-options")   # ~/.cache/cboe-options
+CACHE_DIR_DEFAULT = (".cache", "cboe-options")   # ~/.cache/cboe-options (the three cache folders keep the skill's
+                                                 # first name, so that a rename does not empty them)
 TEST_DATA_ENV = "OA_TEST_DATA"            # real fixtures for the offline tests (outside the skill folder)
 CACHE_SUBDIR = "cboe-options-fmp"         # FMP cache: ~/.cache/<this> unless FMP_CACHE_DIR is set (fmp_client.py)
 

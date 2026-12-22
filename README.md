@@ -1,4 +1,4 @@
-# CBOE Options Analysis (cboe-options-analysis)
+# MarketData Options Analysis (marketdata-options-analysis)
 
 Options analysis of US stocks, ETFs and indices from free end-of-day option chains (MarketData.app's free
 plan), with optional Financial Modeling Prep (FMP) and Massive data. It works as a Claude skill, and it can
@@ -52,12 +52,15 @@ they are unavailable.
 Version 1 is in English: the skill, this guide, the report templates and the web page. Claude writes each
 report in the language of the request.
 
+Until December 2026 this skill was called cboe-options-analysis. A clone made before that keeps working in its old
+folder (GitHub redirects the old address); an installed copy has to be replaced once (section 1, step 9).
+
 ---
 
 ## Folder layout
 
 ```
-cboe-options-analysis/
+marketdata-options-analysis/
 ├── SKILL.md                  # Instructions for Claude: setup, workflow, interpretation rules, options
 ├── README.md                 # This file: the guide for people
 ├── requirements.txt          # pandas, numpy, pyarrow, truststore, certifi (tzdata on Windows)
@@ -319,23 +322,27 @@ chain feed.
 
 ### 9. Install it as a Claude skill
 
-Claude reads the copy in `~/.claude/skills/cboe-options-analysis/`. Copy this folder there, and again
+Claude reads the copy in `~/.claude/skills/marketdata-options-analysis/`. Copy this folder there, and again
 after every update. Windows:
 
 ```powershell
-robocopy C:\Users\<you>\Documents\claude\cboe-options-analysis C:\Users\<you>\.claude\skills\cboe-options-analysis /E /XD .git oa-output dist __pycache__
+robocopy C:\Users\<you>\Documents\claude\marketdata-options-analysis C:\Users\<you>\.claude\skills\marketdata-options-analysis /E /XD .git oa-output dist __pycache__
 ```
 
 macOS / Linux:
 
 ```bash
 mkdir -p ~/.claude/skills
-rsync -a --exclude .git --exclude oa-output --exclude dist --exclude __pycache__ ~/Documents/claude/cboe-options-analysis/ ~/.claude/skills/cboe-options-analysis/
+rsync -a --exclude .git --exclude oa-output --exclude dist --exclude __pycache__ ~/Documents/claude/marketdata-options-analysis/ ~/.claude/skills/marketdata-options-analysis/
 ```
 
 To update: run `git pull` in this folder, copy it to the skills folder again with the same `robocopy` or
 `rsync` command, then restart Claude and any running `ui/server.py`. The keys, the caches and the history
 store live outside the folder and are kept.
+
+Installed under the earlier name? Copy the folder as above (from the folder your clone is in), then delete
+`~/.claude/skills/cboe-options-analysis`, or Claude sees the skill twice, and point a scheduled snapshot
+(section 3) at the new path.
 
 ### 10. claude.ai, the phone app and Claude Duet
 
@@ -348,7 +355,7 @@ Claude Duet. It gets no environment variables there, so the package carries your
    python scripts/package_skill.py --with-keys
    ```
 
-   It writes `dist/cboe-options-analysis-with-keys.zip` and prints the names of the keys inside, never their values.
+   It writes `dist/marketdata-options-analysis-with-keys.zip` and prints the names of the keys inside, never their values.
    Without `--with-keys` the ZIP holds no keys (for someone else, who needs their own).
 2. **Upload it** in a computer's browser: claude.ai > Customize > Skills > "+" > Create skill > Upload a skill.
 3. **Allow the hosts:** claude.ai > Settings > Capabilities. Turn on code execution and network egress. Unless the
@@ -381,7 +388,7 @@ out, create a new one in the provider's dashboard and build and upload the packa
 
 ### Option 1: ask Claude (recommended)
 
-Ask in English or Chinese; there is no need to mention CBOE. For example:
+Ask in English or Chinese; there is no need to mention MarketData. For example:
 - "What move are NVDA's options pricing for earnings?"
 - "Show me the expected move for SPY this week and this month."
 - "Is TSLA's implied volatility high compared with its history?"
@@ -549,7 +556,7 @@ and an overnight version is never stored.)
 requirements, and put paths with spaces in `\"...\"` inside `/TR`:
 
 ```
-schtasks /Create /TN cboe-options-snapshot /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 10:00 /F /TR "C:\Python313\python.exe C:\Users\<you>\.claude\skills\cboe-options-analysis\scripts\snapshot.py --data-dir C:\options-data -f C:\options-data\tickers.txt"
+schtasks /Create /TN cboe-options-snapshot /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 10:00 /F /TR "C:\Python313\python.exe C:\Users\<you>\.claude\skills\marketdata-options-analysis\scripts\snapshot.py --data-dir C:\options-data -f C:\options-data\tickers.txt"
 ```
 
 On a PC on Beijing time, use `/ST 23:00` with the same days: 10:00 New York in winter and 11:00 in summer, so
@@ -561,7 +568,7 @@ properties, tick "Run task as soon as possible after a scheduled start is missed
 shell profile, so define `MARKETDATA_TOKEN` in the crontab):
 
 ```
-0 15 * * 1-5 /path/to/python /path/to/cboe-options-analysis/scripts/snapshot.py --data-dir /path/to/options-data
+0 15 * * 1-5 /path/to/python /path/to/marketdata-options-analysis/scripts/snapshot.py --data-dir /path/to/options-data
 ```
 
 **Discounting:** with `MASSIVE_API_KEY` set, the summary rows of European indices (SPX, NDX, RUT, XSP) are

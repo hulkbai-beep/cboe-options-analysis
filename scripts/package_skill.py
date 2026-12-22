@@ -8,7 +8,7 @@ the phone app and Claude Duet use it too.
   --with-keys  put the token and the keys of this computer into the ZIP (api_keys.txt, read by winenv.py): a skill gets no
                environment variables on claude.ai. MARKETDATA_TOKEN is needed, FMP_API_KEY and MASSIVE_API_KEY are taken
                when they are set. The ZIP then holds them in plain text: it is for the owner's own account only.
-  --out        the ZIP to write (default dist/cboe-options-analysis.zip, or dist/cboe-options-analysis-with-keys.zip)
+  --out        the ZIP to write (default dist/marketdata-options-analysis.zip, or dist/marketdata-options-analysis-with-keys.zip)
 
 The keys come from the environment or, on Windows, from the values saved with setx; the script prints their names, never
 their values, and writes no other file. Only the skill's own files go in (FILES): no tests, caches or analysis output.
