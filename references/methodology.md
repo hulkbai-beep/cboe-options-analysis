@@ -122,6 +122,10 @@ below decide the same for CBOE's feed.
   ("quotes are from {as_of}, {n} trading day(s) old"). Data from Friday's close is not stale until Monday
   09:45. A MarketData.app chain comes out one trading day later, so there Friday's close is not stale until
   Tuesday 09:45, when Monday's chain is out.
+- **Newer session** (`data_quality.newer_session`, MarketData.app only): between the close of a session (plus
+  `SESSION_BUFFER_MIN`) and 09:30 New York on the next trading day its chain is not out, so every number is one
+  session old although the data is not stale. The block then holds `session` and `released_at`, and a warning says so;
+  otherwise it is null. Section 1.9 is the way to that session's prices.
 
 ### 1.5 Caching
 
@@ -273,6 +277,29 @@ below decide the same for CBOE's feed.
   max pain, the walls, the gamma regime and the skew labels agree; the IVs differ by about 0.1% (SPX 1%) of their
   value and the zero-gamma level by up to 0.3%. Net GEX differed by up to 11% (NVDA), and the 25-delta skew, which
   reads the feed's own IVs, by up to 0.8 vol points (IBM). A history that mixes both sources carries such steps.
+
+### 1.9 The newest session (`scripts/double_check.py`)
+
+One expiry of a stock or ETF on the last finished session, before MarketData.app releases it: Barchart's closing quotes,
+read in a browser, against the trades of Massive's free plan. It writes `double_check_<expiration>.json` and leaves
+`metrics.json` alone.
+
+- **Barchart** (the CSV): bid, ask, IV, delta, volume and open interest per contract. The price is the mid.
+- **Massive:** the minute bars (`/v2/aggs/ticker/...`) of the stock and of the contracts checked: the two strikes around
+  the close, both sides, and those asked for. They hold trades only, no quotes, and are out after midnight New York.
+- **A contract's closing price from trades:** the volume-weighted price of the last `DOUBLE_CHECK_WINDOW_MIN` (15)
+  minutes, plus delta × (the stock's close − the stock's price in the same minutes with the same weights), because the
+  stock moved while they traded; never below 0.
+- **Agreement:** that price lies between Barchart's bid and ask, give or take `DOUBLE_CHECK_TOL` ($0.02) or
+  `DOUBLE_CHECK_REL_TOL` (3%) of the mid, whichever is more. The status is "sources differ" when at least half of the
+  contracts with both prices differ or one of the straddle at the money does, else "double-checked"; "one source: ..."
+  when one of the two is missing.
+- **Expected move:** the forward, the ATM straddle, its IV and the 1σ range as in sections 2 and 3, undiscounted, with T
+  from the session's close to the settlement. Without Barchart they rest on Massive's closing prices.
+- **The stock's close** is FMP's, else Massive's day bar. Barchart's IV and delta are used where they are given; a
+  missing one comes from the price (Black-76).
+- **How close the two are:** on a real weekly expiry three days out (December 2026) 10 of 11 contracts agreed, and the 1σ
+  move was ±3.0% from Barchart's quotes and ±3.1% from Massive's trades alone.
 - **Command line:** `python scripts/marketdata_client.py check [SYMBOL]` tests the token and downloads one chain
   (default AAPL, which costs no credits); `clear-cache` deletes the cached chains.
 

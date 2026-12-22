@@ -13,6 +13,8 @@ MarketData.app token is set (fetch.make_chain), and the volatility-index histori
 - A 403 with Cloudflare's block page is CBOE's own firewall refusing the request, as its chain feed has done since
   December 2026: CboeBlocked (no retry), and the client's later chain requests fail at once. The volatility-index
   histories are not affected.
+- A network that does not allow CBOE's hosts (egress.py) raises CboeUnreachable with that reason (no retry), and every
+  later request of the client fails at once.
 - Any other 403 (a proxy?), 429, 5xx and network errors are tried CBOE_ATTEMPTS times (waits CBOE_BACKOFF) and then
   raise CboeUnreachable. After CBOE_NO_RESPONSE_LIMIT consecutive tries without any HTTP response, every later
   request of the client fails at once.
@@ -58,6 +60,7 @@ from pathlib import Path
 
 import config as C
 import chain as CH
+import egress
 import tls
 
 SOURCE = "CBOE delayed quotes"
@@ -471,6 +474,8 @@ class CboeClient:
                     body = _decompress(raw, e.headers) if raw else b""
                 except (OSError, EOFError, zlib.error):
                     body = raw
+                if e.code == 403 and egress.refused(headers=e.headers, body=body):
+                    self._refused_by_network()
                 if e.code == 404 or (e.code == 403 and _ACCESS_DENIED in body):
                     raise NotFound(f"CBOE has no data for {url.rsplit('/', 1)[-1]} (HTTP {e.code})") from None
                 if e.code == 403 and _BLOCK_PAGE in body:
@@ -485,6 +490,8 @@ class CboeClient:
                 if _is_cert_error(e):
                     self._down = self._cert_failure(url, e)
                     raise CboeUnreachable(self._down) from None
+                if egress.refused(e):
+                    self._refused_by_network()
                 self._no_response += 1
                 last = _net_reason(e)
                 if self._no_response >= C.CBOE_NO_RESPONSE_LIMIT:
@@ -509,6 +516,12 @@ class CboeClient:
                 continue
             return _Response(int(status or 200), url, final, _Caseless(hdrs), raw, body)
         raise CboeUnreachable(f"CBOE unreachable after {C.CBOE_ATTEMPTS} tries: {last} ({_host(url)})")
+
+    def _refused_by_network(self) -> None:
+        """This request and every later one fail: the network does not allow CBOE's hosts (both are needed, CBOE
+        redirects every request to the second one)."""
+        self._down = "CBOE unreachable: " + egress.message(*C.CBOE_HOSTS)
+        raise CboeUnreachable(self._down) from None
 
     def _note_redirect(self, url: str, final: str) -> None:
         if final and _origin(final) != _origin(url):

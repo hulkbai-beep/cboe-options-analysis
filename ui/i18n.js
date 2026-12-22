@@ -1,4 +1,4 @@
-// Text for the cboe-options-analysis pages: ui/chart.js, chart.html and the local app (ui/index.html).
+// Text for the marketdata-options-analysis pages: ui/chart.js, chart.html and the local app (ui/index.html).
 // Version 1 ships English only. A language is one more block in STR with the same keys, plus texts for the
 // fixed sentences that Python marks with ids (note_*, warn_*, reason_*, err_*; plan 9.5): English has none of
 // those, because Python already writes them in English and the page shows them as written. The language button

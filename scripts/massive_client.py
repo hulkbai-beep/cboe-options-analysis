@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Minimal client for the Massive API (formerly Polygon.io), used by the cboe-options-analysis skill for optional
+Minimal client for the Massive API (formerly Polygon.io), used by the marketdata-options-analysis skill for optional
 data the CBOE chain does not carry: short interest and short sale volume, free float, news with per-ticker
 sentiment, Treasury yields (the discount curve of European index options), the exchange holiday calendar, and
 dividends when FMP gives no answer. Massive is optional: without MASSIVE_API_KEY every analysis runs as
@@ -17,10 +17,11 @@ before.
   MASSIVE_MAX_WAIT seconds (or than the `wait` of that request) it is skipped (RateLimited) and the block that
   needed it says why it is unavailable.
 - An endpoint the plan does not include raises RestrictedEndpoint, a rejected key InvalidKey, and a host that
-  sends no HTTP response twice, or fails the certificate check, Unreachable, after which every later request of
-  the run fails at once. Likewise, when Massive still answers HTTP 429 after one wait (another program may be using
-  the key), or SERVER_FAILURES requests in a row end on server errors, the client's later requests fail at once
-  for a while (FAIL_FAST seconds) instead of each waiting again; cached answers are still served.
+  sends no HTTP response twice, fails the certificate check or is not allowed by the network (egress.py)
+  Unreachable, after which every later request of the run fails at once. Likewise, when Massive still answers
+  HTTP 429 after one wait (another program may be using the key), or SERVER_FAILURES requests in a row end on
+  server errors, the client's later requests fail at once for a while (FAIL_FAST seconds) instead of each waiting
+  again; cached answers are still served.
 - Redirects are never followed (the key would go with them), and any 3xx answer is an error.
 
 Environment variables:
@@ -55,6 +56,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import config as C
+import egress
 import tls
 
 OFFICIAL_BASE = C.MASSIVE_BASE
@@ -324,6 +326,9 @@ class MassiveClient:
                 if _is_cert_error(e):                # nothing on this host can work: fail the rest of the run fast
                     self.unreachable = self._cert_failure(url, e)
                     raise Unreachable(self.unreachable) from None
+                if egress.refused(e):
+                    self.unreachable = egress.message(self.host)
+                    raise Unreachable(self.unreachable) from None
                 no_response += 1
                 if no_response >= NETWORK_ATTEMPTS:
                     self.unreachable = self._redact(f"cannot reach {self.host}: {getattr(e, 'reason', e)}")
@@ -356,6 +361,9 @@ class MassiveClient:
                 text = f"Massive rate limit on {path} (HTTP 429): run again in a minute"
                 self._fail_fast("throttled", RateLimited, text)
                 raise RateLimited(text)
+            if status == 403 and egress.refused(headers=headers, body=body):
+                self.unreachable = egress.message(self.host)
+                raise Unreachable(self.unreachable)
             if status in (402, 403):
                 detail = (msg or f"HTTP {status}")[:160]
                 raise RestrictedEndpoint(f"{path}: not included in your plan ({detail})")

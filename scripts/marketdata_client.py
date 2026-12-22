@@ -16,8 +16,8 @@ Client for MarketData.app's end-of-day option chains: the chain source whenever 
   in a URL, a cache file or printed output, and redirects are never followed (the token would go with them).
 - HTTPS certificates are always verified (tls.py: the operating system's store, certifi, SSL_CERT_FILE).
 - A rejected token (401), a token used from another internet address in the last 5 minutes (403), no credits left
-  (429) and no usable answer after MARKETDATA_ATTEMPTS tries raise Unavailable; the client's later requests then fail
-  at once with the same reason.
+  (429), a network that does not allow the host (egress.py) and no usable answer after MARKETDATA_ATTEMPTS tries raise
+  Unavailable; the client's later requests then fail at once with the same reason.
 
 Cache ($OA_CACHE_DIR/marketdata, default ~/.cache/cboe-options/marketdata): the latest chain of each symbol, as
 MarketData sent it, and latest.json.
@@ -47,6 +47,7 @@ from pathlib import Path
 
 import config as C
 import chain as CH
+import egress
 import tls
 from cboe_client import CboeClient, _is_cert_error, _net_reason, _write_atomic, default_cache_dir
 from massive_client import _plain, build_opener
@@ -290,6 +291,8 @@ class MarketDataClient:
             except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
                 if _is_cert_error(e):
                     self._stop(self._cert_failure(url, host, e))
+                if egress.refused(e):
+                    self._stop(egress.message(host))
                 last = _net_reason(e)
                 continue
             if status >= 502:
@@ -299,6 +302,8 @@ class MarketDataClient:
             if status == 401:
                 self._stop("the token was rejected (HTTP 401): set MARKETDATA_TOKEN to a valid token from your "
                            "MarketData.app dashboard")
+            if status == 403 and egress.refused(headers=headers, body=body):
+                self._stop(egress.message(host))
             if status == 403:
                 self._stop("access refused (HTTP 403). MarketData.app lets a token work from one internet address at a "
                            "time: when it was just used elsewhere (another computer, a VPN), wait 5 minutes and run "

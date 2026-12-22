@@ -3,7 +3,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Analysis output, packaged skills and private test data never go into the repository
+# Keys, analysis output, packaged skills and private test data never go into the repository
+api_keys.txt
+*-with-keys.zip
 oa-output/
 dist/
 *.skill

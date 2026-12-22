@@ -397,6 +397,7 @@ def run_analysis(ticker: str, client=None, fmp=None, now=None, refresh: bool = F
     hist = H.history_block(root, key, view2, saved, row)
 
     dq = Q.data_quality(ctx, now)
+    Q.newer_session(dq, as_of, session["source"], now)
     Q.calendar_check(dq, data.get("holidays"), data.get("holidays_reason"), _today_ny(now))
     european = bool(ctx["sf"]["european"].any()) if len(ctx["sf"]) else False
     metrics = {
@@ -550,6 +551,7 @@ def run_market(client=None, fmp=None, now=None, refresh: bool = False, save: boo
         for w, wid in zip(q["warnings"], q["warning_ids"]):
             dq["warnings"].append(f"{k}: {w}")
             dq["warning_ids"].append({**wid, "key": k} if wid else None)
+    Q.newer_session(dq, as_of, s_spx["source"], now)
     holidays, holidays_reason = ms.results(fetch.MC.HOLIDAYS, wait=0)     # last: only when a slot is free at once
     Q.calendar_check(dq, holidays, holidays_reason, _today_ny(now))
     if holidays is None and ms.configured:
