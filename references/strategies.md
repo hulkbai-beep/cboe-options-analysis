@@ -1,6 +1,6 @@
 # Strategy screens
 
-`scripts/strategies.py` turns the delayed chain into five small tables: sell a cash-secured put, covered
+`scripts/strategies.py` turns the option chain into five small tables: sell a cash-secured put, covered
 call, buy a call, buy a put, and buy an earnings straddle. Each row is arithmetic on one contract: what it
 costs or pays, where it breaks even, how much capital it ties up in a hypothetical $100,000 account, and
 the risk-neutral probabilities implied by option prices. **The screens rank nothing and recommend
@@ -54,7 +54,7 @@ screen (by expiry, then by distance to the target delta).
 | `expiration`, `dte`, `strike`, `option` | the contract | |
 | `bid`, `ask`, `mid` | the delayed quote; `mid` = (bid + ask) / 2 | "mid price of a delayed snapshot" |
 | `spread_pct` | (ask − bid) / mid | |
-| `iv`, `delta` | CBOE's per-contract IV and delta | |
+| `iv`, `delta` | the feed's per-contract IV and delta | |
 | `p_itm` | Black-76 on the expiry's forward F: d₂ = (ln(F/K) − σ²T/2) / (σ√T), calls N(d₂), puts N(−d₂), with the contract's own IV | "the risk-neutral probability of finishing in the money at expiry" |
 | `p_touch` | 2 × `p_itm` when `p_itm` ≤ 0.5, else null (reflection principle, no drift) | "the approximate risk-neutral probability of trading through the strike before expiry" |
 | `p_profit` | the same formula with K replaced by the break-even | "the risk-neutral probability of finishing with a profit at expiry" |
@@ -63,7 +63,7 @@ screen (by expiry, then by distance to the target delta).
 | `breakeven`, `breakeven_move_pct` | see section 5; `breakeven_move_pct` = break-even / spot − 1 | |
 | `earnings_before_expiry` | stocks: next earnings date ≤ expiry (true also when the date is today); null when the date is unknown; false for ETFs and indices | "earnings before expiry" / "unknown" / "—" |
 | `ex_div_date`, `dividend` | the first announced ex-dividend date with as_of < date ≤ expiry, and its amount per share (FMP, or Massive when FMP gives no answer: section 7) | |
-| `theta_pct_per_day` | CBOE theta (per calendar day) / mid | "the option loses about x% of its price per day if nothing else changes" |
+| `theta_pct_per_day` | the feed's theta (per calendar day) / mid | "the option loses about x% of its price per day if nothing else changes" |
 | `premium_per_contract` | mid × 100 | |
 | `capital` | see section 5 | "capital tied up" |
 | `max_loss` | see section 5 | "maximum loss at expiry" |

@@ -175,18 +175,19 @@ interest is as of the previous trading day's close; volume does not show buyer o
 - Option prices imply a 1σ SPX move of ±3.7% (7,081.44-7,626.02) by 2026-11-13 and ±4.8%
   (6,997.17-7,710.29) by the monthly 2026-11-20 expiry.
 - SPX dealer gamma is near zero: the two gamma measures disagree in sign.
-- Data: SPY's straddle-implied ATM IV differs from CBOE's IV by more than 3% on 1 expiry.
+- Data: every price is the close of 2026-11-05; SPY's straddle-implied ATM IV differs from the feed's IV by
+  more than 3% on 1 expiry.
 
 ## 2. Snapshot
 | Member | Kind | Spot (basis) | Feed time | Overnight quotes | Status |
 |---|---|---|---|---|---|
-| SPX | index | 7,353.73 (close) | 2026-11-05 16:30 | no | ok |
-| SPY | ETF | 733.00 (close) | 2026-11-05 16:30 | no | ok |
-| QQQ | ETF | 610.00 (close) | 2026-11-05 16:30 | no | ok |
-| IWM | ETF | 240.00 (close) | 2026-11-05 16:30 | no | ok |
+| SPX | index | 7,353.73 (close) | 2026-11-05 16:00 | no | ok |
+| SPY | ETF | 733.00 (close) | 2026-11-05 16:00 | no | ok |
+| QQQ | ETF | 610.00 (close) | 2026-11-05 16:00 | no | ok |
+| IWM | ETF | 240.00 (close) | 2026-11-05 16:00 | no | ok |
 
-CBOE delayed quotes (~15 min) + FMP stable API (official); 9 network calls, 0 from cache.
-- SPY: ATM IV backed out of straddle prices differs from CBOE's IV by more than 3% on 1 expiry.
+MarketData.app end-of-day chains + FMP stable API (official); 10 network calls, 0 from cache.
+- SPY: ATM IV backed out of straddle prices differs from the feed's IV by more than 3% on 1 expiry.
 
 ## 3. Thermometer
 | Flag | Rule | Value | Threshold | Fired |
@@ -199,11 +200,11 @@ CBOE delayed quotes (~15 min) + FMP stable API (official); 9 network calls, 0 fr
 | Realized above implied | HV20 > IV30 | 5.6% | 22.6% | no |
 
 2 of 6 flags fired → **cautious** (calm 0-1, cautious 2-3, stressed 4 or more). This is a transparent sum
-of rules, not a forecast. The gamma profile at spot is negative but CBOE's net gamma is positive, so the
+of rules, not a forecast. The gamma profile at spot is negative but the feed's net gamma is positive, so the
 regime is near zero and the flag does not fire.
 
 ## 4. VIX and term structure
-VIX 18.5 (normal: 15-20), −1.0% from 18.69; 1-year percentile 19. VIX/VIX3M 0.944 (19th percentile) and
+VIX 18.5 (normal: 15-20), −1.1% from 18.70; 1-year percentile 19. VIX/VIX3M 0.944 (19th percentile) and
 VIX9D/VIX 0.919 (19th percentile): a ratio above 1 would mean near-term implied volatility above
 longer-term.
 
@@ -256,7 +257,7 @@ sign and the zero-gamma level; the dollar size depends on conventions.
 Open interest is as of the previous trading day's close; volume does not show buyer or seller.
 
 ## 9. Methodology & caveats
-- CBOE delayed quotes (~15 min), data time 2026-11-05 16:30 New York; VIX, VIX3M and VIX9D histories from
+- MarketData.app end-of-day chains, data time 2026-11-05 16:00 New York; VIX, VIX3M and VIX9D histories from
   CBOE; S&P 500 daily closes from FMP.
 - Forward from put-call parity at zero rates; ATM IV backed out of the ATM straddle; gamma with a
   sticky-strike assumption; probabilities are risk-neutral.

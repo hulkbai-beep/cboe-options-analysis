@@ -680,7 +680,7 @@ def mismatch_data() -> dict:
 
 VARIANTS = {
     "none": None,                       # Massive not configured, passed in: a module fixture runs before the autouse
-    "default": dict,                    # no_massive_key, so a run that reads the environment could use a real key
+    "default": dict,                    # no_keys, so a run that reads the environment could use a real key
     "news-restricted": lambda: dict(restricted=(MC.NEWS,)),
     "key-rejected": lambda: dict(key_rejected=True),
     "unreachable": lambda: dict(unreachable=True),

@@ -24,7 +24,7 @@ MARKET_SECTIONS = ("meta", "kpis", "thermometer", "vix", "term", "gex", "skew_bo
 
 def _chart(synth_data, store, ticker: str, massive):
     """The chart payload of one run on the synthetic data; `massive` is always passed, so a MASSIVE_API_KEY in the
-    environment never reaches the network (module fixtures run before the autouse no_massive_key)."""
+    environment never reaches the network (module fixtures run before the autouse no_keys)."""
     cboe, fmp = fakes_for(synth_data)
     if ticker == "MARKET":
         return analyze.run_market(client=cboe, fmp=fmp, now=NOW, data_dir=store, massive=massive)[1]

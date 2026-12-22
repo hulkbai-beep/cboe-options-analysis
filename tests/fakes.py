@@ -1,8 +1,10 @@
 """
-Offline stand-ins for CBOE, FMP and Massive (no network in any test).
+Offline stand-ins for CBOE, MarketData.app, FMP and Massive (no network in any test).
 
 - FakeTransport: the urlopen of a real CboeClient; scripted responses per URL, or from_test_data() which serves
   the real fixtures (chains as gzip JSON, index CSVs, gzip 403 AccessDenied for anything else).
+- marketdata_transport: the urlopen of a real MarketDataClient, serving a synthetic data tree as MarketData.app
+  would; marketdata_client() is such a client, with a FakeCboe for the index histories.
 - FakeCboe: the CboeClient interface over the fixtures (and a folder of synthetic chains); no cache, every call
   counts as one network call.
 - FakeFMP: the FMPClient interface over test-data/fmp, filtering daily bars by from/to like the real endpoint.
@@ -137,6 +139,58 @@ class FakeTransport:
 
 
 INDEX_LIKE = {"SPX", "VIX", "NDX", "RUT", "XSP", "OEX", "DJX"}
+
+
+# ---------------------------------------------------------------------------- MarketData.app
+def marketdata_headers(consumed: int = 0, remaining: int = 100) -> dict:
+    """The credit headers of the free plan; the next credits arrive on 2026-11-09 at 09:30 New York."""
+    return {"X-Api-Ratelimit-Consumed": str(consumed), "X-Api-Ratelimit-Remaining": str(remaining),
+            "X-Api-Ratelimit-Limit": "100", "X-Api-Ratelimit-Reset": "1794234600"}
+
+
+def marketdata_error(status: int, errmsg: str | None = None, **headers) -> dict:
+    """A FakeTransport step with MarketData.app's error body."""
+    body = {"s": "no_data" if status == 404 else "error", "errmsg": errmsg}
+    return {"status": status, "body": json.dumps(body).encode(), "headers": {**marketdata_headers(), **headers}}
+
+
+def marketdata_chain(payload: dict, **columns) -> dict:
+    """A FakeTransport step with a chain of synth.py as MarketData.app sends it: one list per column, every quote from
+    the session's close. `columns` replaces whole columns."""
+    import chain as CH
+    import marketdata_client as MD
+    options = payload["data"]["options"]
+    data = {name: [o[field] for o in options] for name, field in MD.FIELDS.items()}
+    close = CH.close_dt(CH.session_from_payload(payload)["as_of"])
+    data.update(underlyingPrice=[payload["data"]["close"]] * len(options), updated=[int(close.timestamp())] * len(options))
+    return {"status": 203, "body": json.dumps({**data, **columns}).encode(),
+            "headers": marketdata_headers(-(-len(options) // 1000))}
+
+
+def marketdata_transport(test_data, script=None) -> FakeTransport:
+    """The urlopen of a MarketDataClient over a synthetic tree (synth.write_dataset): every chain of its only session,
+    402 naming that session when a later one is asked for, 404 for an unknown symbol."""
+    import synth
+    test_data, latest = Path(test_data), synth.AS_OF.isoformat()
+
+    def answer(url, headers):
+        parts = urllib.parse.urlsplit(url)
+        symbol, day = parts.path.split("/")[4], urllib.parse.parse_qs(parts.query)["date"][0]
+        if day > latest:
+            return marketdata_error(402, f"Your plan can only access fully-closed sessions; the latest available is {latest}.")
+        for folder in (test_data / "cboe" / day, test_data / "extra"):
+            if (folder / f"{symbol}.json.gz").is_file():
+                return marketdata_chain(json.loads(gzip.decompress((folder / f"{symbol}.json.gz").read_bytes())))
+        return marketdata_error(404)
+
+    return FakeTransport(script, fallback=answer)
+
+
+def marketdata_client(test_data, cache_dir, now, script=None, **kwargs):
+    """A MarketDataClient over marketdata_transport() (in ._urlopen) with a FakeCboe for the index histories."""
+    from marketdata_client import MarketDataClient
+    return MarketDataClient(token="test-token", cache_dir=cache_dir, urlopen=marketdata_transport(test_data, script),
+                            sleep=lambda s: None, now=now, index=FakeCboe(test_data), **kwargs)
 
 
 # ---------------------------------------------------------------------------- CboeClient stand-in
